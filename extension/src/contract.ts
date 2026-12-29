@@ -21,7 +21,7 @@ export interface BrowserCapture {
 export interface Settings {
   /** DAM api-server origin, e.g. https://dam.example.com */
   host: string;
-  /** DAM API key (pk_…) with agents:operate, bound to the agent. */
+  /** DAM API key (pk_…) that acts as its owner, with files:manage (and agents:read for the agent list). A key that acts as one agent is refused. */
   apiKey: string;
   agentId: string;
   /** Folder the repo lives in, relative to the agent's home directory. Scoped under `work/` so one agent can host other tools. */

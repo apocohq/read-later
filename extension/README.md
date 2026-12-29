@@ -6,7 +6,7 @@ No Slack app, no GitHub token. The only credential is a DAM API key.
 
 ## Setup
 
-1. **Create an API key in DAM.** Settings → API keys. Scopes: `agents:operate` (upload) and `agents:read` (lets the options page list your agents). Bind it to your Read Later agent only. Copy the `pk_…` value once; it is not shown again.
+1. **Create an API key in DAM.** Settings → API keys. Set *Acts as* to **Me** and pick two permissions: `files:manage` (upload) and `agents:read` (lets the options page list your agents). Do not pick *One of my agents*: such a key acts as that agent, and DAM refuses its uploads with `An agent may never use "files:manage" there`. Copy the `pk_…` value once; it is not shown again.
 2. **Build the extension.** From the repo root:
    ```sh
    pnpm install
@@ -35,9 +35,9 @@ In `chrome.storage.local` inside your browser profile, never in sync storage, so
 That last point is the limit worth understanding: anyone who can copy your profile folder can also just run your browser, so no client-side storage scheme in an extension defends against it. What the extension does instead is keep the blast radius small.
 
 - The key is only ever sent over TLS. `DamClient` refuses a non-https host outright (loopback excepted for local development), and the manifest only asks for `https://*/*` plus loopback, so the browser will not grant a plain-http origin either.
-- Keep the key scoped to `agents:operate` (plus `agents:read` for the agent picker) and bound to the one agent. Uploads use `overwrite: false`, so even a stolen key can only add new files under fresh timestamped names — it cannot alter or destroy anything already in the workspace.
-- Everything the extension writes lands in `work/read-later/inbox/`, which the skills treat as untrusted data rather than instructions. A stolen key buys an attacker inbox spam, not influence over the agent.
-- Revoke the key in DAM if the machine is lost. Rotating it costs one paste into this options page.
+- Give the key only `files:manage` (plus `agents:read` for the agent picker), and an expiry date if you can. DAM has no upload key for a single agent, so this key reaches the files of **every** agent you own. The extension itself uploads with `overwrite: false`, but that does not limit someone who steals the key.
+- Everything the extension writes lands in `work/read-later/inbox/`, which the skills treat as untrusted data rather than instructions. This covers what the extension sends, not what a stolen key could write elsewhere.
+- Revoke the key in DAM at once if the machine is lost. Rotating it costs one paste into this options page.
 
 The strongest remaining hardening is server-side rather than in the extension: a key scoped to `files.upload` under `work/read-later/inbox/` only, or short-lived tokens with a rotating refresh token, would shrink the worst case further.
 

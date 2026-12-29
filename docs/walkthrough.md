@@ -17,7 +17,7 @@ What works today, what is next. One step at a time, each step tested before the 
 
 ```
 POST <host>/api/trpc/files.upload
-Authorization: Bearer pk_…          # scope agents:operate, bound to the one agent
+Authorization: Bearer pk_…          # acts as the owner ("Me"), permission files:manage
 { agentId, path: "work/read-later/inbox/<id>.json", contentBase64, contentType: "application/json", overwrite: false }
 ```
 
