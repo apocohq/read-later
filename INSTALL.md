@@ -46,10 +46,10 @@ If you are the agent reading this, do these in order and report at the end. Do n
 10. **Report and stop.** Two short lists. First, what you did, in one line each. Second, **what is left for the owner**, as commands they can paste, and nothing else — typically only:
 
    ```sh
-   dam auth token create --name read-later-ext --scope agents:operate agents:read --agent <this agent's id>
+   dam auth token create --name read-later-ext --scope files:manage agents:read
    ```
 
-   Your own agent id is in `$PLATFORM_MCP_URL` (`…/api/agents/<id>/mcp`), so fill it in; the owner should have to type nothing they can avoid. Then: turning on *Interactive artifacts* (section 0), building the extension in their browser (section C), any missing grant you found in step 2, the harness switch from step 8 if it was needed, and the three section E commands if you prepared that. Do not ask them for a folder, a file, a package or a schedule: those are yours, and you did them. Do not run analyze, rank or deliver now; there is nothing to process, and the first refresh does it. Topic weights need no owner either: the reweigh sets them from the reader's context on every run, and the owner can overrule any weight in `topics.md` whenever they like.
+   Also give the owner your own agent id, from `$PLATFORM_MCP_URL` (`…/api/agents/<id>/mcp`), so they can pick you in the extension. Then: turning on *Interactive artifacts* (section 0), building the extension in their browser (section C), any missing grant you found in step 2, the harness switch from step 8 if it was needed, and the three section E commands if you prepared that. Do not ask them for a folder, a file, a package or a schedule: those are yours, and you did them. Do not run analyze, rank or deliver now; there is nothing to process, and the first refresh does it. Topic weights need no owner either: the reweigh sets them from the reader's context on every run, and the owner can overrule any weight in `topics.md` whenever they like.
 
 ## B. From the CLI
 
@@ -90,13 +90,13 @@ ssh dam-<agent> 'cd ~/.claude/skills/read-later-deliver && python3 scripts/serve
 
 ## C. Chrome extension (owner)
 
-1. Create an API key bound to this one agent, in the DAM web UI (Settings → API keys) or from the CLI:
+1. Create an API key in the DAM web UI (Settings → API keys, *Acts as* **Me**) or from an up-to-date CLI:
 
    ```sh
-   dam auth token create --name read-later-ext --scope agents:operate agents:read --agent <agent-id>
+   dam auth token create --name read-later-ext --scope files:manage agents:read
    ```
 
-   `agents:operate` uploads; `agents:read` only lets the options page list your agents, and you can leave it out and paste the agent id by hand. The `pk_…` value is printed once, on stderr. The binding holds: the same key aimed at another agent is refused with `API key is not bound to agent …`.
+   `files:manage` uploads; `agents:read` only lets the options page list your agents, and you can leave it out and paste the agent id by hand. The `pk_…` value is printed once, on stderr. Do not add `--agent`: such a key acts as that agent, and DAM refuses its uploads with `An agent may never use "files:manage" there`. The key therefore reaches the files of every agent you own; `extension/README.md` says how to keep it safe.
 2. Get the extension and build it. It is not in the Chrome Web Store, so you need the repo, Node 20+ and pnpm:
 
    ```sh
