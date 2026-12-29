@@ -81,7 +81,7 @@ The folder is `<first capture time>-<title slug>`, e.g. `2026-09-07T13-00-00Z-ru
 
 ```json
 "analysis": {
-  "version": "5", "at": "…", "template": "claude-code", "connection": "ibm-litellm",
+  "version": "6", "at": "…", "model": "ibm/aws/claude-opus-5-5", "connection": "ibm-litellm",   // before version 6: "template" in place of "model"
   "tldr": "2-4 sentences stating the claim",
   "keyClaims": ["…", "…"],
   "contentType": "article",   // or paper, news, …, video, podcast, not-an-article

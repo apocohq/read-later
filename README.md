@@ -4,7 +4,7 @@ Bookmark a page in Chrome, and a DAM agent turns it into a clean article, scores
 
 ```
 Chrome extension ─▶ inbox/<id>.json ─▶ ingest ─▶ items/ ─▶ analyze ─▶ rank ─▶ queue ─▶ deliver ─▶ one artifact
-                   (files.upload)              (Invocation per article)    (topic weights)      (updated in place)
+                   (files.upload)              (helper without tools)      (topic weights)      (updated in place)
 ```
 
 - `extension/` — the Chrome extension. Setup in `extension/README.md`.
