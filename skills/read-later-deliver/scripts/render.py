@@ -1,25 +1,26 @@
 #!/usr/bin/env python3
 """
-Render the read-later library page: assets/template.html + data from the state dir.
+Render the read-later library page: assets/template.html, and its data from the state dir.
 
     python3 scripts/render.py STATE_DIR
 
 Reads STATE_DIR/queue.json (order and buckets, from read-later-rank) and, for each
 entry, items/<folder>/item.json (analysis, metadata) and highlights.json (the reader's
-highlights, when any), injects everything as one JSON blob into the template, and writes
-STATE_DIR/queue.html. The article text (content.md) is not in the page: the page loads it
+highlights, when any), and writes STATE_DIR/library.json. The template is copied to
+STATE_DIR/queue.html as it is; the page reads library.json as DAM page data, under the
+name data/library.json, so both files are published in one call. The article text (content.md) is not in the page: the page loads it
 from server.py (GET /items/<folder>/content, which calls article_text below) when the
 reader opens an article, and in the background after it loads.
 The template is the design; this script only supplies data. To restyle, edit the
 template (or drop a copy at STATE_DIR/template.html, which wins).
 
-Prints one JSON object: {"html": "<path>", "changed": true|false, "artifactId": "<id or null>", "replaces": "<id or null>", "items": N}.
-The page is an interactive artifact, and only create_artifact can make one. A deliver.json from before that
+Prints one JSON object: {"html": "<path>", "data": "<path>", "changed": true|false, "artifactId": "<id or null>", "replaces": "<id or null>", "items": N}.
+The page is an interactive artifact, and only `dam artifact create --interactive` can make one. A deliver.json from before that
 (an artifactId without "interactive": true) therefore yields artifactId null, so the agent creates a new
 artifact, and "replaces" names the old one for the owner to delete.
 `changed` is false when the data and the template are identical to the last *published* render,
-so the agent can skip publishing a new artifact version. After a successful create_artifact or
-update_artifact the agent runs `render.py --published <artifact id> STATE_DIR`, which records the id
+so the agent can skip publishing a new artifact version. After a successful `dam artifact create` or
+`dam artifact update` the agent runs `render.py --published <artifact id> STATE_DIR`, which records the id
 and the published hash in deliver.json. A publish that failed is therefore retried on the next run,
 and a publish that succeeded is not repeated.
 
@@ -120,7 +121,7 @@ def via(item: dict) -> dict | None:
 
 
 def record_published(root: Path, artifact_id: str) -> int:
-    """After create_artifact or update_artifact succeeded: remember the id and which render went out."""
+    """After `dam artifact create` or `update` succeeded: remember the id and which render went out."""
     dpath = root / "deliver.json"
     state = json.loads(dpath.read_text()) if dpath.exists() else {}
     if not state.get("renderedHash"):
@@ -152,12 +153,11 @@ def main(argv: list[str]) -> int:
     template = template_path.read_text()
     data = {"generatedAt": queue.get("generatedAt"), "items": items, "attention": attention, "topics": topics,
             "template": hashlib.sha256(template.encode()).hexdigest()[:12]}  # the server reports its own; a mismatch says republish
-    if "/*__DATA__*/" not in template:
-        print(f"error: {template_path} has no /*__DATA__*/ placeholder", file=sys.stderr)
+    if "data/library.json" not in template:
+        print(f"error: {template_path} does not read the page data data/library.json; it is a copy of an older template. Redo its changes on {SKILL_DIR / 'assets' / 'template.html'}", file=sys.stderr)
         return 2
-    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
-    page = template.replace("/*__DATA__*/", payload, 1)
-    (root / "queue.html").write_text(page)
+    (root / "queue.html").write_text(template)
+    (root / "library.json").write_text(json.dumps(data, ensure_ascii=False) + "\n")
 
     # hash the data without the timestamp, plus the template, so an unchanged queue is unchanged and a redesign republishes
     digest = hashlib.sha256((json.dumps({**data, "generatedAt": None}, sort_keys=True, ensure_ascii=False) + template).encode()).hexdigest()
@@ -170,7 +170,7 @@ def main(argv: list[str]) -> int:
         state["publishedHash"] = published  # migrate from the older scheme once
     state["renderedHash"] = digest
     dpath.write_text(json.dumps(state, indent=2) + "\n")
-    print(json.dumps({"html": str(root / "queue.html"), "changed": changed, "artifactId": artifact_id, "replaces": None if artifact_id else state.get("artifactId"), "items": len(items)}))
+    print(json.dumps({"html": str(root / "queue.html"), "data": str(root / "library.json"), "changed": changed, "artifactId": artifact_id, "replaces": None if artifact_id else state.get("artifactId"), "items": len(items)}))
     return 0
 
 

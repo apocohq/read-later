@@ -289,6 +289,7 @@ Then open `~/work/read-later/topics.md`, set a first pass of weights (0-10) for 
   context.md        pointer to the reader's context, or NO CONTEXT AVAILABLE
   queue.json        the current order and buckets (from rank)
   queue.html        the library page deliver publishes
+  library.json      its data, published with it as page data
   deliver.json      artifact id + last published hash
   server.log        the library page's server
   feedback.jsonl    every archive, done, highlight change and move
