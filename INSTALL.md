@@ -2,13 +2,14 @@
 
 One agent, six skills, one Chrome extension, two schedules, one start-up hook, and optionally Slack. The short way is section A: the agent installs all of it on itself and hands you a list of the few things an agent cannot do. Section B is the same work by hand, from the CLI. Section C is the extension, section D Slack, section E the reader's context when it lives on another agent.
 
-**What only a human can do**, because the platform gives no agent the power: create the agent, grant it a connection, change its network rules, restart it, register the skill source, mint an API key, choose the harness the agent's sessions run on, load the extension in a browser, and turn on *Interactive artifacts* in their own DAM settings. That is the whole list. Everything else — skills, folders, the context file, dependencies, schedules, the start-up hook, the DAM CLI on the agent — the agent does for itself, and it tells you exactly which of the above it still needs.
+**What only a human can do**, because the platform gives no agent the power: create the agent, grant it a connection, let it make sub-agents, change its network rules, restart it, register the skill source, mint an API key, choose the harness the agent's sessions run on, load the extension in a browser, and turn on *Interactive artifacts* in their own DAM settings. That is the whole list. Everything else — skills, folders, the context file, dependencies, schedules, the start-up hook, the DAM CLI on the agent — the agent does for itself, and it tells you exactly which of the above it still needs.
 
 ## 0. Before either way (owner, once)
 
 A handful of commands, and the only ones that are always yours. The agent checks each grant and names what is missing in its report, so you can also start at section A and come back here.
 
-- **A model connection.** Analysis runs in ephemeral Invocations that need exactly one model connection. Find its id with `dam connection list`, then `dam connection grant <agent> --connection <model-connection>`.
+- **A model connection.** Find its id with `dam connection list --providers`, then `dam connection grant <agent> --connection <model-connection>`.
+- **Permission to make its helper.** Analysis runs on a sub-agent, `read-later-analyst`, that the agent makes for itself: it holds one model connection and no tools, and its model calls count toward the agent's spend. A new agent may not make sub-agents, so turn that on: `dam connection scope DAM --agent <agent> --switch-on create-sub-agents` (or on the agent's Connections page: DAM → *Create and delete sub-agents*). You can turn it off again when the helper exists.
 - **Network access** for the first-run package downloads (PyPI) and for fetching pages the browser could not capture: `dam network apply-preset <agent> --preset all --yes`. The `trusted` preset also works, but then bookmarks that arrive without HTML fail unless their host is allowed; PDFs (arXiv papers, reports) are always fetched by the agent, so their hosts must be reachable. With `trusted`, add two hosts the image's `uv` bootstrap needs after every wake, or `uv run` hangs: `dam network create <agent> --host tuf-repo-cdn.sigstore.dev --yes` and `dam network create <agent> --host mise-versions.jdx.dev --yes`.
 - **The Slack connection**, if you want to save links from Slack: `dam connection grant <agent> --connection slack`. It must be *your* Slack connection (`dam connection templates` → Slack, log in as yourself): the script reads *your* saved messages. It only reads (two tools, allowlisted in the script). Without the grant the refresh skips this step. See section D.
 - A fresh agent, if you need one: `dam agent create <agent> --provider <model connection>`, then switch its sessions to Claude Code (the command in [Start-up hook](#start-up-hook)).
@@ -25,22 +26,22 @@ Paste one line into the agent's chat:
 
 If you already know that the files about you live on another agent, add its name: *…INSTALL.md — my context lives on the agent `guido`*. The agent then prepares section E as far as an agent can.
 
-The agent reads this file and does the steps below with its platform tools (`install_skill`, `create_schedule`) and its shell. Where a step needs a human, it says so in the report instead of stopping.
+The agent reads this file and does the steps below with its shell and the `dam` CLI, which the image has. Where a step needs a human, it says so in the report instead of stopping.
 
 ### Agent steps
 
-If you are the agent reading this, do these in order and report at the end. Do not skip to running the pipeline. **Do as much as you can yourself**: ask the owner only for the things on the list in the preamble — a connection, a network rule, a restart, the skill source, an API key, the browser. Never ask the owner to make a folder, write a file, install a package or create a schedule; do those.
+If you are the agent reading this, do these in order and report at the end. Do not skip to running the pipeline. **Do as much as you can yourself**: ask the owner only for the things on the list in the preamble — a connection, the sub-agent switch, a network rule, a restart, the skill source, an API key, the browser. Never ask the owner to make a folder, write a file, install a package or create a schedule; do those.
 
 1. **Read this file, not a summary.** Fetch the raw Markdown of the address you were given and read it from disk (`curl -sS <that URL> -o /tmp/INSTALL.md`, then open the file). A web-fetch tool answers with a summary and loses the steps.
-2. **Check what the owner must have granted**, so the report can be exact. A model connection: `node -e 'import("/usr/local/lib/driver-sdk.mjs").then(async m => console.log(await m.listConnections()))'` — one model connection is enough, and its name goes into `~/work/read-later/analyze.json` as `{"connection": "<name>"}`, which you write yourself. Network: `curl -sS -o /dev/null -w '%{http_code}\n' https://pypi.org/simple/` answers 200 when the preset is applied. Slack is optional; `read-later-slack` reports its own 401 if it was not granted. Note what is missing and carry on with the rest.
-3. **Skills.** Call `list_skill_sources` and find the source whose git URL is `https://github.com/apocohq/read-later`. If it is missing, put `dam skill source add https://github.com/apocohq/read-later` at the top of the owner list in your report and stop after the report; without the source you can install nothing. Otherwise call `install_skill` for each of `read-later-slack`, `read-later-ingest`, `read-later-analyze`, `read-later-rank`, `read-later-deliver`, `read-later-prune`. Installing an already installed skill updates it to the source's HEAD; that is fine. A call the permission classifier refuses is not a real failure: repeat it once.
+2. **Check what the owner must have granted**, so the report can be exact. A model connection: `dam connection list "$PLATFORM_AGENT_ID"` names a PROVIDER for each one — one is enough; if you hold several, write the name of one into `~/work/read-later/analyze.json` as `{"connection": "<name>"}` yourself. The sub-agent switch: `dam connection scope DAM --agent "$PLATFORM_AGENT_ID" --json` lists `create-sub-agents`; if it does not, or refuses you, put the command from section 0 in your report. Network: `curl -sS -o /dev/null -w '%{http_code}\n' https://pypi.org/simple/` answers 200 when the preset is applied. Slack is optional; `read-later-slack` reports its own 401 if it was not granted. Note what is missing and carry on with the rest.
+3. **Skills.** Run `dam skill source list` and find the source whose git URL is `https://github.com/apocohq/read-later`. If it is missing, put `dam skill source add https://github.com/apocohq/read-later` at the top of the owner list in your report and stop after the report; without the source you can install nothing. Otherwise run `dam skill install "$PLATFORM_AGENT_ID" --source https://github.com/apocohq/read-later --name <skill>` for each of `read-later-slack`, `read-later-ingest`, `read-later-analyze`, `read-later-rank`, `read-later-deliver`, `read-later-prune`. Installing an already installed skill updates it to the source's HEAD; that is fine. A call the permission classifier refuses is not a real failure: repeat it once.
 4. **State dir.** `mkdir -p ~/work/read-later/inbox`. Everything read-later writes lives under `~/work/read-later/`.
 5. **Reader context.** Write `~/work/read-later/context.md` yourself, in one of the three shapes in [Reader context](#reader-context):
    - You hold files about the person you work for (a USER.md, memory notes, current projects): list them, one path per line with a few words on what each holds.
    - Those files live on **another agent**, named by the owner or known to you: write the third shape, naming that agent and its files, and do the agent half of section [E](#e-context-from-another-agent) now — install the DAM CLI under `~/.local` and point it at the platform. Then put the owner's three commands (network rule, key, connection, restart) in your report. The file is correct in advance; it starts working the moment the owner runs them.
    - You know nothing about the reader and the owner named no agent: write the single line `NO CONTEXT AVAILABLE`, and say in the report that one sentence about the reader, or the name of an agent that holds their files, is all you need to do better.
 6. **Dependencies.** From the ingest skill's directory (`~/.claude/skills/read-later-ingest`) run `UV_CACHE_DIR=~/work/.cache/uv uv run scripts/ingest.py ~/work/read-later` once. The inbox is empty, so it only downloads the Python packages (about 30 MB; PyMuPDF for PDFs, another 250 MB, comes with the first PDF) and prints `done: 0 extracted, 0 failed`. If it prints `mise` lines and hangs, stop and tell the owner the two network rules from section 0 are missing.
-7. **Schedules.** Call `create_schedule` twice with the exact names, tasks and times from [Schedules](#schedules). Use the owner's timezone if you know it, otherwise `Europe/Prague`. Fresh session each tick. If a schedule with the same name already exists, leave it.
+7. **Schedules.** Run `dam schedule create "$PLATFORM_AGENT_ID"` twice (flags as in section [B](#b-from-the-cli)) with the exact names, tasks and times from [Schedules](#schedules). Use the owner's timezone if you know it, otherwise `Europe/Prague`. Fresh session each tick. If a schedule with the same name already exists, leave it.
 8. **Start-up hook.** Merge the hook from [Start-up hook](#start-up-hook) into `~/work/.claude/settings.json` (make the file if it is missing; keep any other keys and hooks there). Then start the library page's server once: run the hook's command without the redirect; it prints `"running": true`. The hook is a Claude Code hook, so check `~/.platform/session-defaults.json`: if `chat`, `channel` or `scheduled` names another harness, put the switch command from [Start-up hook](#start-up-hook) in your report, filled in.
 9. **Git.** If `~/work` is a git repository, make sure `.gitignore` covers `read-later/inbox/`, `read-later/items/`, `read-later/done/`, `read-later/archive/` and `read-later/server.log`; keep `topics.md`, `context.md` and `feedback.jsonl` versioned.
 10. **Report and stop.** Two short lists. First, what you did, in one line each. Second, **what is left for the owner**, as commands they can paste, and nothing else — typically only:
@@ -70,12 +71,10 @@ Write the reader context (see [Reader context](#reader-context)) and upload it:
 dam file put <agent> ./context.md work/read-later/context.md      # add --overwrite to replace it later
 ```
 
-Then make the inbox and warm the Python packages, over SSH:
+Then make the inbox and warm the Python packages, by asking the agent (DAM 0.3 has no `dam ssh`):
 
 ```sh
-dam ssh configure <agent>
-ssh dam-<agent> 'mkdir -p ~/work/read-later/inbox'
-ssh dam-<agent> 'cd ~/.claude/skills/read-later-ingest && UV_CACHE_DIR=~/work/.cache/uv uv run scripts/ingest.py ~/work/read-later'
+dam run <agent> -p 'Run exactly this and report its output: mkdir -p ~/work/read-later/inbox && cd ~/.claude/skills/read-later-ingest && UV_CACHE_DIR=~/work/.cache/uv uv run scripts/ingest.py ~/work/read-later'
 ```
 
 The first bookmark from the extension would make `inbox/` anyway, and the first ingest would download the packages (about a minute of that refresh) — but `read-later-slack` refuses to run without `inbox/` (`error: … has no inbox/ folder`), so a Slack-only setup needs the `mkdir`. Everything else the skills make themselves.
@@ -85,7 +84,7 @@ Create the two schedules with the tasks from [Schedules](#schedules), add the [s
 ```sh
 dam schedule create <agent> --name read-later-refresh --daily 18:00 --timezone Europe/Prague --session-mode fresh --task '<refresh task>'
 dam schedule create <agent> --name read-later-prune --daily 09:00 --weekdays SU --timezone Europe/Prague --session-mode fresh --task '<prune task>'
-ssh dam-<agent> 'cd ~/.claude/skills/read-later-deliver && python3 scripts/server.py --ensure ~/work/read-later'
+dam run <agent> -p 'Run exactly this and report its output: cd ~/.claude/skills/read-later-deliver && python3 scripts/server.py --ensure ~/work/read-later'
 ```
 
 ## C. Chrome extension (owner)
@@ -227,7 +226,7 @@ Two schedules, fresh session each tick. The refresh at 18:00 means everything sa
 
 | name | when | task |
 |---|---|---|
-| `read-later-refresh` | daily 18:00 | `Read-later refresh. State dir ~/work/read-later. Use the installed skills in this order, and only these: read-later-slack (run its script; skip the skill if it reports no Slack connection), read-later-ingest (with UV_CACHE_DIR=~/work/.cache/uv), read-later-analyze (pass only the model connection), read-later-rank (reweigh from context.md first), read-later-deliver. Report each script output briefly and the artifact link. Do not open articles.` |
+| `read-later-refresh` | daily 18:00 | `Read-later refresh. State dir ~/work/read-later. Use the installed skills in this order, and only these: read-later-slack (run its script; skip the skill if it reports no Slack connection), read-later-ingest (with UV_CACHE_DIR=~/work/.cache/uv), read-later-analyze, read-later-rank (reweigh from context.md first), read-later-deliver. Report each script output briefly and the artifact link. Do not open articles.` |
 | `read-later-prune` | Sundays 09:00 | `Read-later weekly prune. State dir ~/work/read-later. Use skill read-later-prune: run its script, then tidy topics.md as the skill describes. Report what moved and what changed in the vocabulary.` |
 
 ## Start-up hook
@@ -273,7 +272,7 @@ Once a few pages are saved, in the agent's chat:
 
 > pull saved slack messages, ingest, analyze, rank and deliver read later
 
-Expected: the Slack step reports how many saved links it captured; ingest reports what it extracted; analyze spawns one Invocation per item and prints category and scores; rank reweighs (or says no context) and prints the queue; deliver publishes the `Read later` artifact and replies with its link. Each Invocation takes one to three minutes and they run three at a time.
+Expected: the Slack step reports how many saved links it captured; ingest reports what it extracted; analyze makes its helper on the first run, opens one session on it per item and prints category and scores; rank reweighs (or says no context) and prints the queue; deliver publishes the `Read later` artifact and replies with its link. Each analysis takes about ten seconds to a minute, three at a time.
 
 Then open `~/work/read-later/topics.md`, set a first pass of weights (0-10) for the topics you care about, and ask the agent to rank and deliver again.
 
