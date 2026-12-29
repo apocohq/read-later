@@ -1,16 +1,16 @@
 ---
 name: read-later-deliver
 description: Publishes the read-later queue as one interactive artifact in the DAM artifact library, updating the same artifact each time the queue changes, and runs the small server the page saves highlights, Done, Archive and Delete to. Use after read-later-rank, when asked to publish or show the reading queue, on the daily schedule, when asked to start the read-later server, or when the reader pastes a "Read later highlights" JSON (highlights.json) or says they are done reading.
-compatibility: DAM agent with the platform artifact tools (create_artifact, update_artifact) on its MCP endpoint and interactive artifacts (the reader turns on Interactive artifacts in DAM's settings). Python 3.11+, standard library only.
+compatibility: DAM agent with the dam CLI 0.3 or later, the platform's own DAM connection (its "Make and share artifacts" switch on) and interactive artifacts (the reader turns on Interactive artifacts in DAM's settings). Python 3.11+, standard library only.
 metadata:
-  version: "0.2"
+  version: "0.3"
 ---
 
 # Read Later · Deliver
 
 Publishes the reader's library as one self-contained page in the artifact library: a shelf of book-like tiles (Tonight, Next, Later), each with its scores as bars. A tile carries category, topic and publisher in that order at the top, so the same fact sits at the same height on every tile, and a monochrome mark of the publisher (GitHub, YouTube, X, Spotify, Substack, Medium, LinkedIn, Hacker News, papers) or of the medium in the top right corner. Above the shelves, **Needs attention** lists what the reader must handle themselves, with one **Open all** button that opens every link in a tab: the fix is always to open the page and save it again with the extension; a click opens the TL;DR, claims, scores (reasons on click) and the full article text, with a highlighter. One artifact, one link, a new version each time the data changes. Nothing is published when nothing changed.
 
-The page is `assets/template.html` (design) plus data injected by `scripts/render.py` from `queue.json` and the items' `item.json` and `highlights.json`. The article text (`content.md`) is not in the page, which keeps it small: the page loads each article from the server below, all of them in the background after it opens, so opening one is instant and search covers the text. Where the page cannot reach the server (the library preview, a shared link, the server down), the reader shows the TL;DR, claims and scores, and links the original. To restyle for one reader, copy the template to `~/work/read-later/template.html` and edit; the copy wins.
+The page is `assets/template.html` (design). Its data is `library.json`, which `scripts/render.py` writes from `queue.json` and the items' `item.json` and `highlights.json`, and which is published with the page as DAM page data (`data/library.json`). The article text (`content.md`) is not in the page, which keeps it small: the page loads each article from the server below, all of them in the background after it opens, so opening one is instant and search covers the text. Where the page cannot reach the server (the library preview, a shared link, the server down), the reader shows the TL;DR, claims and scores, and links the original. To restyle for one reader, copy the template to `~/work/read-later/template.html` and edit; the copy wins.
 
 ## Highlights
 
@@ -44,7 +44,7 @@ If the paste starts with "Read later, done reading, mark it as read: <url>", als
 
 ## Available scripts
 
-- **`scripts/render.py`** — writes `queue.html` and prints `{"html", "changed", "artifactId", "replaces", "items"}`. It records the data's hash in `deliver.json`, so `changed` is false when nothing in the queue, the items or their highlights changed since the last publish. It leaves out items that are done or archived, or whose folder is gone, since rank wrote the queue.
+- **`scripts/render.py`** — writes `queue.html` and `library.json` and prints `{"html", "data", "changed", "artifactId", "replaces", "items"}`. It records the data's hash in `deliver.json`, so `changed` is false when nothing in the queue, the items or their highlights changed since the last publish. It leaves out items that are done or archived, or whose folder is gone, since rank wrote the queue.
 - **`scripts/server.py`** — the page's server; see [Server](#server).
 
 ## Run
@@ -58,12 +58,12 @@ python3 scripts/render.py ~/work/read-later
 Then, based on the printed JSON:
 
 - `changed: false` → say "queue unchanged, artifact not republished" and stop.
-- `changed: true` and `artifactId: null` → first publish. Call `create_artifact` with the file's content, title `Read later`, file name `queue.html`, kind HTML, visibility private, **`interactive: true`**. Keep the id; the reader's link depends on it. Only create can make an artifact interactive, so when `replaces` names an older artifact id, this is a new artifact with a new link: tell the reader once that they can delete the old `Read later` artifact (`replaces`).
-- `changed: true` and an `artifactId` → call `update_artifact` with that id and the new content. Same link, new version.
-- After a successful create or update, run `python3 scripts/render.py --published <artifact id> ~/work/read-later`. That records the id and marks this render as published; without it the next run publishes again. If the publish failed, do not run it: the next run retries.
+- `changed: true` and `artifactId: null` → first publish: `dam artifact create ~/work/read-later/queue.html --title "Read later" --icon 📚 --type html --interactive --data "data/library.json=$HOME/work/read-later/library.json" --json`. It is private; never pass `--public`. Keep the `id` it prints; the reader's link depends on it. Only create can make an artifact interactive, so when `replaces` names an older artifact id, this is a new artifact with a new link: tell the reader once that they can delete the old `Read later` artifact (`replaces`).
+- `changed: true` and an `artifactId` → `dam artifact update <artifactId> ~/work/read-later/queue.html --data "data/library.json=$HOME/work/read-later/library.json" --json`. Same link, new version.
+- After a successful create or update, run `python3 scripts/render.py --published <artifact id> ~/work/read-later`. That records the id and marks this render as published; without it the next run publishes again. If the publish failed (non-zero exit), do not run it: report the error line, and the next run retries.
 - Then, whatever `changed` said, run `python3 scripts/server.py --ensure ~/work/read-later`. It does nothing when the server already runs.
 
-Do not read `queue.html` into your context; it is a few KB of generated HTML. Either pass its content to the tool directly, or use `create_artifact_upload_url` and `curl -sS -X PUT -H 'Content-Type: text/html; charset=utf-8' --data-binary @queue.html '<url>'`, then pass the `upload_ref`. Never create a second artifact for the queue: if `update_artifact` fails because the artifact is gone, say so and ask before creating a new one.
+Do not read `queue.html` or `library.json` into your context; they are generated, and the CLI sends the files itself. Always send both in the same call. DAM checks the page's script at publish: if it refuses the page ("This interactive page was not published"), report the lines it names; that is a fault in the template, not something to fix on the agent. A warning that the page calls your server while it opens is expected. Call plain `dam`, the one in the agent image; an old copy under `~/.local/bin` has no `artifact` command. When `dam` says `DAM_TOKEN was rejected`, check `echo $DAM_TOKEN` (a placeholder, not a secret): it must name the platform's DAM connection, and another granted connection that also sets `DAM_TOKEN` hides it. Report that; only the owner can revoke it. Never create a second artifact for the queue: if the update fails because the artifact is gone, say so and ask before creating a new one.
 
 ## Server
 
@@ -90,7 +90,7 @@ Reply with the internal link as a markdown link (`[Read later](platform://artifa
 
 ## Rules
 
-- `queue.html` and `deliver.json` are generated; fix the template, the renderer or the ranking, never the files.
+- `queue.html`, `library.json` and `deliver.json` are generated; fix the template, the renderer or the ranking, never the files.
 - Marking something read, archiving or deleting it happens in the live page, through the Chrome extension ("Mark as read", "Archive in Read Later", "Delete from Read Later"), by telling the agent, or by pasting the page's **Done reading**, **Archive** or **Delete** message into chat.
 - `highlights.json` is written only by the server (from the page) or from a paste, verbatim. Never compose or edit one yourself.
 - Do not edit `server.py`'s routes to do more for the page; it is the whole surface the page can reach.

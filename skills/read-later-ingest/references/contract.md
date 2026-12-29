@@ -161,9 +161,9 @@ Two flat lists, seeded by `read-later-analyze` from its `references/topics.md`. 
 
 Written by `read-later-rank`; the only input `read-later-deliver` needs besides the items. Buckets `read_today`, `read_next`, `later`; each entry carries `item`, `title`, `url`, `priority`, `relevance`, `quality`, `minutes`, `tldr`, `category`, `topics`, `topTopic` (the heaviest-weighted topic, shown on the cover), `notes`. `attention` lists what the reader must look at: items whose fetch or analysis failed (`kind` `fetch` or `analysis`) and Slack links the sweep could not hand to ingest (`kind` `slack`, with `by`, `reason`, `sourceRef`). Generated files: change the weights or the script, not these. `attention` lists items the reader has to look at themselves, shown at the top of the library page: `{item, title, url, kind: "fetch" | "analysis", reason, attempts?, at}` for `failed` items and for items whose analysis keeps failing. `topics` lists the topics present in the queue as `{label, weight, count}`, ordered by the reader's weight (the page's filter chips).
 
-## Delivery — `queue.html`, `deliver.json`
+## Delivery — `queue.html`, `library.json`, `deliver.json`
 
-`read-later-deliver` renders `queue.html` from its template plus `queue.json` and the items, and keeps `deliver.json`: `{"renderedHash": "…", "publishedHash": "…", "artifactId": "…"}`. `renderedHash` is written by every render; `artifactId` and `publishedHash` by `render.py --published <id>` after a successful publish. A render whose hash equals `publishedHash` is not published again; a failed publish is retried next run.
+`read-later-deliver` copies its template to `queue.html`, writes the page's data to `library.json` from `queue.json` and the items (both are published in one call), and keeps `deliver.json`: `{"renderedHash": "…", "publishedHash": "…", "artifactId": "…"}`. `renderedHash` is written by every render; `artifactId` and `publishedHash` by `render.py --published <id>` after a successful publish. A render whose hash equals `publishedHash` is not published again; a failed publish is retried next run.
 
 ## Log — `feedback.jsonl`
 

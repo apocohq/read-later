@@ -198,10 +198,15 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script id="data" type="application/json">/*__DATA__*/</script>
 <script>
-(function(){
-  const DATA = JSON.parse(document.getElementById('data').textContent);
+(async function(){
+  // The library is DAM page data, published with the page. DAM reads this script at publish and refuses it unless every
+  // bridge call is written out as platform.request(...), platform.sendPrompt(...) or platform.data.json(...): no aliases.
+  let DATA;
+  try {
+    if (typeof platform === 'undefined') throw new Error('open it in DAM');
+    DATA = await platform.data.json('data/library.json');
+  } catch (err){ document.getElementById('sub').textContent = `The library could not load (${(err && (err.reason || err.message)) || 'unknown error'}). Reload the page.`; return; }
   const items = DATA.items || [];
   const HUES = {'ai-and-agents':[262,48],'engineering':[204,42],'product':[338,40],'business-and-strategy':[28,55],'leadership':[150,30],'research':[190,35],'news':[0,45],'personal':[95,30],'other':[220,10]};
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -442,14 +447,14 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
   // --- the agent's server, through DAM's artifact bridge (window.platform, which DAM injects into interactive pages) ---
   // live: highlights save as you go, Done, Archive and Delete act at once. Otherwise each one goes to the agent as a chat paste.
   const LIVE = (() => {
-    const bridge = window.platform && typeof window.platform.request === 'function' ? window.platform : null;
-    let mode = bridge ? 'checking' : 'off', why = '', stale = false, onMode = () => {}, onSaved = () => {}, onText = () => {};
+    const bridged = typeof platform !== 'undefined' && platform.live !== false;  // false in the snapshot a public link shows
+    let mode = bridged ? 'checking' : 'off', why = '', stale = false, onMode = () => {}, onSaved = () => {}, onText = () => {};
     const timers = {}, inflight = {};
     const REASONS = {'app-not-listening': 'the server is not running', 'timeout': 'no answer', 'not-allowed': 'this view cannot call the agent', 'agent-unreachable': 'the agent is not reachable', 'unsupported-runtime': 'the agent is too old for this', 'too-many-requests': 'too many requests at once'};
     const reasonText = r => REASONS[r] || r || 'unknown error';
     const path = it => '/items/' + encodeURIComponent(it.id);
     async function call(method, url, body, ms){
-      const req = bridge.request({method, path: url, ...(body === undefined ? {} : {body: JSON.stringify(body)})});
+      const req = platform.request({method, path: url, ...(body === undefined ? {} : {body: JSON.stringify(body)})});
       // DAM's own wait is 3 minutes (it may wake the agent); the first call gives up sooner, the agent is meant to be awake
       const res = await (ms ? Promise.race([req, new Promise((_, no) => setTimeout(() => no(Object.assign(new Error('timeout'), {reason: 'timeout'})), ms))]) : req);
       let doc = null; try { doc = res.body ? JSON.parse(res.body) : null; } catch {}
@@ -463,7 +468,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
       return why;
     }
     async function connect(){
-      if (!bridge) return;
+      if (!bridged) return;
       mode = 'checking'; why = ''; onMode();
       try {
         const doc = await call('GET', '/items', undefined, 10000) || {}, known = doc.items || {};
@@ -513,12 +518,12 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
       if (pending(it)) await save(it);
       return action === 'delete' ? call('DELETE', path(it)) : call('PATCH', path(it), {status: action === 'done' ? 'done' : 'archived'});
     }
-    function ask(text){ try { bridge.sendPrompt(text); return true; } catch { return false; } }
+    function ask(text){ if (!bridged) return false; try { platform.sendPrompt(text); return true; } catch { return false; } }
     const askToStart = () => ask('Read later: the library page cannot reach its server. Start it with the read-later-deliver skill (server.py --ensure ~/work/read-later), then tell me whether it answers.');
     // the nightly schedule's task, word for word, so a click does exactly what 18:00 does
     const askToRefresh = () => ask('Read later: refresh requested from the library page. Read-later refresh. State dir ~/work/read-later. Use the installed skills in this order, and only these: read-later-slack (run its script; skip the skill if it reports no Slack connection), read-later-ingest (with UV_CACHE_DIR=~/work/.cache/uv), read-later-analyze (pass only the model connection), read-later-rank (reweigh from context.md first), read-later-deliver. Report each script output briefly and the artifact link. Do not open articles.');
     const askToRepublish = () => ask('Read later: the library page is out of date. Run the read-later-deliver skill to render and publish it again, and give me the link.');
-    return { mode: () => mode, why: () => why, stale: () => stale, connect, saveSoon, save, act, fail, pending, text, askToStart, askToRepublish, askToRefresh, bridged: !!bridge,
+    return { mode: () => mode, why: () => why, stale: () => stale, connect, saveSoon, save, act, fail, pending, text, askToStart, askToRepublish, askToRefresh, bridged,
       set onMode(f){ onMode = f; }, set onSaved(f){ onSaved = f; }, set onText(f){ onText = f; } };
   })();
   hlChanged = it => LIVE.saveSoon(it);
