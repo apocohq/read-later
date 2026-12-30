@@ -1,6 +1,6 @@
 # Installing read-later on a DAM agent
 
-One agent, six skills, one Chrome extension, two schedules, one start-up hook, and optionally Slack. The short way is section A: the agent installs all of it on itself and hands you a list of the few things an agent cannot do. Section B is the same work by hand, from the CLI. Section C is the extension, section D Slack, section E the reader's context when it lives on another agent.
+One agent, six skills, one browser extension, two schedules, one start-up hook, and optionally Slack. The short way is section A: the agent installs all of it on itself and hands you a list of the few things an agent cannot do. Section B is the same work by hand, from the CLI. Section C is the extension, section D Slack, section E the reader's context when it lives on another agent.
 
 **What only a human can do**, because the platform gives no agent the power: create the agent, grant it a connection, let it make sub-agents, change its network rules, restart it, register the skill source, mint an API key, choose the harness the agent's sessions run on, load the extension in a browser, and turn on *Interactive artifacts* in their own DAM settings. That is the whole list. Everything else — skills, folders, the context file, dependencies, schedules, the start-up hook, the DAM CLI on the agent — the agent does for itself, and it tells you exactly which of the above it still needs.
 
@@ -87,7 +87,7 @@ dam schedule create <agent> --name read-later-prune --daily 09:00 --weekdays SU 
 dam run <agent> -p 'Run exactly this and report its output: cd ~/.claude/skills/read-later-deliver && python3 scripts/server.py --ensure ~/work/read-later'
 ```
 
-## C. Chrome extension (owner)
+## C. Browser extension (owner)
 
 1. Create an API key in the DAM web UI (Settings → API keys, *Acts as* **Me**) or from an up-to-date CLI:
 
@@ -96,14 +96,14 @@ dam run <agent> -p 'Run exactly this and report its output: cd ~/.claude/skills/
    ```
 
    `files:manage` uploads; `agents:read` only lets the options page list your agents, and you can leave it out and paste the agent id by hand. The `pk_…` value is printed once, on stderr. Do not add `--agent`: such a key acts as that agent, and DAM refuses its uploads with `An agent may never use "files:manage" there`. The key therefore reaches the files of every agent you own; `extension/README.md` says how to keep it safe.
-2. Get the extension and build it. It is not in the Chrome Web Store, so you need the repo, Node 20+ and pnpm:
+2. Get the extension and build it. It is not in the browser stores, so you need the repo, Node 20+ and pnpm:
 
    ```sh
    git clone https://github.com/apocohq/read-later && cd read-later
    pnpm install && pnpm ext:build        # writes extension/dist
    ```
 
-   Then in Chrome `chrome://extensions` → Developer mode → Load unpacked → `extension/dist` (Arc: `arc://extensions`). `extension/README.md` has the rest.
+   Then in Chrome `chrome://extensions` → Developer mode → Load unpacked → `extension/dist` (Arc: `arc://extensions`). In Firefox or Zen the build must be signed first; `extension/README.md` has the steps and the rest.
 3. Open the extension's options: DAM host (`https://…`), the API key, pick the agent. Leave the repo folder at `work/read-later`. Click **Send a test file**; a file should appear under `work/read-later/inbox/` (`dam file list <agent> work/read-later/inbox`).
 
 Using it: click the bookmark icon to save a page; right-click for **Read later (must read)**, **Mark as read**, or **Remove from Read Later**. Alt+Shift+R saves, Alt+Shift+M saves as must read. A PDF open in the browser works the same way; the agent downloads and converts it during the refresh.

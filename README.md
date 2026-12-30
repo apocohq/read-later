@@ -1,13 +1,13 @@
 # read-later
 
-Bookmark a page in Chrome, and a DAM agent turns it into a clean article, scores it, and shelves it in a small ranked library you read from one page. Videos and podcast episodes are shelved too, from what their page declares (title, show, duration, description); transcripts are not fetched.
+Bookmark a page in Chrome or Firefox, and a DAM agent turns it into a clean article, scores it, and shelves it in a small ranked library you read from one page. Videos and podcast episodes are shelved too, from what their page declares (title, show, duration, description); transcripts are not fetched.
 
 ```
-Chrome extension ─▶ inbox/<id>.json ─▶ ingest ─▶ items/ ─▶ analyze ─▶ rank ─▶ queue ─▶ deliver ─▶ one artifact
+Browser extension ─▶ inbox/<id>.json ─▶ ingest ─▶ items/ ─▶ analyze ─▶ rank ─▶ queue ─▶ deliver ─▶ one artifact
                    (files.upload)              (helper without tools)      (topic weights)      (updated in place)
 ```
 
-- `extension/` — the Chrome extension. Setup in `extension/README.md`.
+- `extension/` — the extension for Chrome and Firefox. Setup in `extension/README.md`.
 - `skills/` — the agent skills, one per capability: `read-later-slack` (messages you saved in Slack → inbox events), `read-later-ingest` (inbox → articles), `read-later-analyze` (articles → TL;DR, category, topics, scores), `read-later-rank` (weights + scores → tonight's queue), `read-later-deliver` (queue → one artifact), `read-later-prune` (weekly housekeeping).
 - `INSTALL.md` — setting up an agent, end to end, by telling the agent or from the CLI.
 - `docs/walkthrough.md` — how it was built, what was tested, what is next.
@@ -17,7 +17,7 @@ Chrome extension ─▶ inbox/<id>.json ─▶ ingest ─▶ items/ ─▶ analy
 
 - **The library**: one artifact in the DAM artifact library, updated in place. Book-shaped tiles on three shelves (Tonight: three picks, Next: four, Later: the rest), each with segmented 0-10 bars for relevance, hard-won and grounded. Click a tile for the TL;DR, key claims, the scores with their reasons, and the full article text.
 - **Analysis you can argue with**: every score carries a one-sentence reason from the text. The rubric is three prompt files; the category list and topic vocabulary are one editable file; your interests are weights on topics.
-- **Actions from where you read**: in Chrome, right-click for *Mark as read*, *Archive in Read Later* or *Delete from Read Later*. In chat, tell the agent. The page itself is static.
+- **Actions from where you read**: in the browser, right-click for *Mark as read*, *Archive in Read Later* or *Delete from Read Later*. In chat, tell the agent. The page itself is static.
 - **One unattended refresh a day** (`read-later-refresh`, 18:00 Prague) and one weekly tidy (`read-later-prune`). A refresh costs the agent one short turn plus one isolated model run per new article; the page is republished only when something changed.
 
 ## Install
@@ -32,7 +32,7 @@ One DAM agent with a model connection and network access (the owner grants both,
 
 - **From the CLI.** `dam skill install` for the six skills, `dam file put` for the context file, `dam schedule create` twice.
 
-The extension is not in the Chrome Web Store: clone this repo, `pnpm install && pnpm ext:build`, and load `extension/dist` unpacked. Both install paths, the extension and the key it needs are in `INSTALL.md`.
+The extension is not in the browser stores: clone this repo, `pnpm install && pnpm ext:build`, and load `extension/dist` unpacked in Chrome, or sign it for Firefox. Both install paths, the extension and the key it needs are in `INSTALL.md`.
 
 ## Versioning
 
