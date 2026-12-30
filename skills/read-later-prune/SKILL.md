@@ -22,7 +22,7 @@ From this skill's directory:
 python3 scripts/prune.py ~/work/read-later
 ```
 
-Rules, in order: status `done` → `done/`; status `archived` (the reader un-bookmarked it) → `archive/`; `contentType` `not-an-article` → `archive/`. Unread items stay, however old: the reader wants to see everything they saved, and `rank` puts weak items last. Prune deletes nothing; each move is logged to `feedback.jsonl`. Only a `delete` event through `read-later-ingest` removes a folder. `rank` reads only `items/`, so anything moved leaves the queue.
+Rules, in order: status `done` → `done/`; status `archived` (the reader un-bookmarked it) → `archive/`. Unread items stay, however old, product pages and listings (`not-an-article`) too: the reader wants to see everything they saved, and `rank` puts weak items last. Prune deletes nothing; each move is logged to `feedback.jsonl`. Only a `delete` event through `read-later-ingest` removes a folder. `rank` reads only `items/`, so anything moved leaves the queue.
 
 ## Then tidy the vocabulary
 

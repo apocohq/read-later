@@ -14,11 +14,12 @@ Scoring, per item, all on a 0-10 scale:
     priority  = 0.5 * relevance + 0.5 * quality
                 - 1 if it takes over 18 minutes (4140 words at 230 wpm, or a long video or episode); the exact value, not the rounded minutes
                 + 3 if mustRead
-    excluded: archived or done items, items without analysis, `not-an-article`,
+    excluded: archived or done items, items without analysis,
               news/announcements last saved (or put back in the queue) more than 90 days ago.
               The publication date does not count: the reader chose to save the page.
 
 Buckets: the top 3 are "Read today", the next 4 "Read next", the rest "Later".
+A `not-an-article` item (a product page, a listing) is always "Later", unless the reader marked it mustRead.
 Also lists what needs the reader's attention: items whose article could not be fetched
 (`status: failed`), items whose analysis keeps failing (`analysisError`, no analysis yet) and the links
 the Slack sweep set aside. A link the reader has since saved from the browser drops off the list, and a
@@ -77,7 +78,7 @@ def last_saved(item: dict) -> date | None:
 
 def score(item: dict, weights: dict[str, int], today: date) -> tuple[float, dict] | None:
     a = item.get("analysis")
-    if not a or item.get("status") in ("archived", "done") or a.get("contentType") == "not-an-article":
+    if not a or item.get("status") in ("archived", "done"):
         return None
     if not isinstance(a.get("hardWon"), dict) or not isinstance(a.get("grounded"), dict):
         return None  # analysis from an older version; read-later-analyze will redo it
@@ -100,6 +101,10 @@ def score(item: dict, weights: dict[str, int], today: date) -> tuple[float, dict
         priority += 3
         notes.append("must read")
     return priority, {"relevance": round(relevance, 1), "quality": round(quality, 1), "topTopic": top_topic, "notes": notes}
+
+
+def later_only(e: dict) -> bool:
+    return e["analysis"].get("contentType") == "not-an-article" and "must read" not in e["notes"]
 
 
 def same_page(url: str) -> str:
@@ -211,7 +216,8 @@ def main(argv: list[str]) -> int:
     needs = [n for n in needs if n.get("kind") != "slack" or same_page(n["url"]) not in have]
     dropped -= len(needs)
     ranked.sort(key=lambda e: (-e["priority"], e["item"]))
-    buckets = {"read_today": ranked[: args.today], "read_next": ranked[args.today : args.today + args.next_], "later": ranked[args.today + args.next_ :]}
+    top = [e for e in ranked if not later_only(e)][: args.today + args.next_]
+    buckets = {"read_today": top[: args.today], "read_next": top[args.today :], "later": [e for e in ranked if e not in top]}
 
     # topics present in the queue, most relevant to the reader first: the page's filter chips
     counts: dict[str, int] = {}
@@ -225,7 +231,7 @@ def main(argv: list[str]) -> int:
              "attention": needs}
     (root / "queue.json").write_text(json.dumps(queue, indent=2, ensure_ascii=False) + "\n")
     print(json.dumps(queue, indent=2, ensure_ascii=False) if args.json else render_md(buckets, today, needs))
-    print(f"ranked {len(ranked)} item(s), skipped {skipped} (unanalyzed or outdated analysis, done, archived, not-an-article or stale news), "
+    print(f"ranked {len(ranked)} item(s), skipped {skipped} (unanalyzed or outdated analysis, done, archived or stale news), "
           f"{len(needs)} need attention" + (f" ({dropped} already saved)" if dropped else ""), file=sys.stderr)
     return 0
 
