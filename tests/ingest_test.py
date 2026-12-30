@@ -102,7 +102,19 @@ class Ingest(unittest.TestCase):
     def test_a_broken_helper_costs_no_tries(self):
         self.event("a", html=PAGE)
         out = self.run_it("--summary", "--helper", "helper", CRASH="1", ALL_FAIL="1")
-        self.assertEqual((out.returncode, json.loads(out.stdout)["waiting"], json.loads((self.root / "ingest-tries.json").read_text())), (2, 1, {"https://e.com/a": 0}))
+        self.assertEqual((out.returncode, json.loads(out.stdout)["waiting"], json.loads((self.root / "ingest-tries.json").read_text()) if (self.root / "ingest-tries.json").exists() else {}), (2, 1, {}))
+
+    def test_a_retry_that_takes_the_helper_down_goes_last(self):
+        for n in "ab":
+            d = self.root / "items" / n; d.mkdir(parents=True); (d / "item.json").write_text(json.dumps({"url": f"http://127.0.0.1:9/{n}", "status": "failed", "attempts": 1, "captures": []}))
+        self.assertEqual(self.run_it("--helper", "helper", TAKES_DOWN="9/a").returncode, 2); (self.home / "down").unlink()
+        self.assertEqual(self.run_it("--helper", "helper", TAKES_DOWN="9/a").returncode, 0)
+        self.assertEqual([self.items()[n]["attempts"] for n in "ab"], [2, 2])
+
+    def test_archived_and_saved_again_comes_back(self):
+        self.event("a", html=PAGE); self.run_it(); [folder] = self.items(); item = self.root / "items" / folder / "item.json"
+        item.write_text(json.dumps({**self.items()[folder], "status": "archived"})); self.event("a", html=PAGE); self.run_it()
+        self.assertEqual(self.items()[folder]["status"], "extracted")
 
     def test_a_click_while_the_helper_works(self):
         self.event("a", html=PAGE); self.run_it(); [folder] = self.items(); item = self.root / "items" / folder / "item.json"

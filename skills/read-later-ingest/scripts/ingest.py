@@ -687,9 +687,10 @@ class Pages:
         """Brings the helper to the state we accept. Raises HelperDown."""
         if self.name and not self.helper:
             self.helper = Helper(self.name)
+            self.check()  # so that a later failure is the page's doing, also when it breaks the helper for the rest of the run
 
     def check(self) -> None:
-        """After a page failed: does the helper still handle a plain one? Raises HelperDown when not."""
+        """Does the helper handle a plain page? Raises HelperDown when not."""
         if not self.helper:
             return
         sample = "<html><body><article><h1>Check</h1>" + "<p>The helper reads this plain paragraph to show that it works, and nothing else.</p>" * 12 + "</article></body></html>"
@@ -915,12 +916,13 @@ def settle_title(item: dict, evs: list[dict], markdown: str | None) -> str | Non
     return tidy_title(item.get("title")) or first_title(evs) or derived_title(item["url"], markdown, item.get("author")) or item.get("title")
 
 
-def add_captures(item: dict, evs: list[dict], was_done: bool) -> bool:
-    """Records the captures on the item. True when this puts a finished item back in the queue."""
+def add_captures(item: dict, evs: list[dict], was: str | None) -> bool:
+    """Records the captures on the item. True when this puts a finished or archived item back in the queue; `was` is its
+    status when the run opened it, so a click made since then stays."""
     item["captures"] = item.get("captures", []) + [capture_record(e) for e in evs]
     item["mustRead"] = item.get("mustRead") is True or any(e.get("mustRead") is True for e in evs)
     item.pop("captureFailed", None)
-    if not (was_done and item["status"] == "done"):
+    if item["status"] not in ("done", "archived") or item["status"] != was:
         return False
     item["status"] = "analyzed" if item.get("analysis") else "extracted"
     item.pop("doneAt", None)
@@ -935,15 +937,18 @@ def process(store: Store, pages: Pages, canonical: str, evs: list[dict], args: a
         print(f"merged    {len(evs)} capture(s) into {'existing' if found else 'new'} item  {canonical}", file=sys.stderr)
     html = any(e.get("html") for e in evs)
     op = "acquire" if not found or not (store.items / found[0] / "content.md").exists() else "recapture" if html and not has_highlights(store.items / found[0]) else None
-    was_done = bool(found) and found[1]["status"] == "done"
+    was = found[1]["status"] if found else None
     content = pages.run(op, canonical, evs) if op else None
     if found and not (found := store.reread(canonical)):  # that took a while: the reader may have finished, highlighted or deleted the item since
+        store.by_url.pop(canonical)
+        if store.find_anywhere(canonical):
+            raise RuntimeError("its item moved while it was fetched")  # by prune: the next run sees where to
         print(f"dropped   {canonical}  deleted while it was fetched", file=sys.stderr)
         for e in evs:
             e["_path"].unlink(missing_ok=True)
         return ok, failed
     item = found[1] if found else {"url": canonical, "title": first_title(evs), "status": "captured"}
-    reopened = add_captures(item, evs, was_done)
+    reopened = add_captures(item, evs, was)
     finished = item["status"] in ("done", "archived")  # set by the reader: new text does not change it
     markdown, keep_events = None, False
     if op == "acquire":
@@ -991,11 +996,11 @@ def give_up(store: Store, canonical: str, evs: list[dict]) -> None:
         why = f"the page broke the extraction {RETRY_MAX} times"
         if found := store.reread(canonical):
             folder, item = found
-            add_captures(item, evs, item["status"] == "done")
+            add_captures(item, evs, item["status"])
             item["captureFailed"] = {"at": now(), "message": why}  # the item keeps the text it has; rank lists it under attention
         else:
             item = {"url": canonical, "title": first_title(evs) or canonical, "status": "failed", "failure": why, "attempts": RETRY_MAX, "failedAt": now()}
-            add_captures(item, evs, False)
+            add_captures(item, evs, None)
             folder = store.new_folder(evs[0]["capturedAt"], item["title"], canonical)
         store.save(folder, item)
         print(f"given up  items/{folder}", file=sys.stderr)
@@ -1090,14 +1095,10 @@ def ingest(root: Path, args: argparse.Namespace) -> tuple[int, dict]:
             except Exception as e:  # noqa: BLE001
                 errors += 1
                 print(f"error     {canonical}: {type(e).__name__}: {e}; its inbox file(s) stay for the next run", file=sys.stderr)
-                try:
-                    pages.check()
-                except HelperDown:
-                    tries[canonical] -= 1  # the helper fails on any page: not this one's fault
-                    raise
                 if tries[canonical] >= RETRY_MAX:
                     give_up(store, canonical, evs)
                     del tries[canonical]
+                pages.check()  # broken by this page: stop here, the others wait for the next run
             finally:
                 save_tries()
         retried = retry_failed(store, pages, args.json)
@@ -1112,11 +1113,14 @@ def retry_failed(store: Store, pages: Pages, as_json: bool) -> int:
     """Fetch failed items again, bounded. Returns how many recovered."""
     recovered = 0
     cutoff = datetime.now(timezone.utc).timestamp() - RETRY_AFTER_HOURS * 3600
+    failed = []
     for p in sorted(store.items.glob("*/item.json")):
         try:
             item = json.loads(p.read_text())
         except (OSError, ValueError):
             continue  # Store has said so
+        failed.append((item.get("attempts", 1), p, item))
+    for _, p, item in sorted(failed, key=lambda f: f[0]):  # a page that took an earlier run down goes last
         if item.get("status") != "failed" or item.get("attempts", 1) >= RETRY_MAX:
             continue
         last = item.get("failedAt")
@@ -1126,6 +1130,9 @@ def retry_failed(store: Store, pages: Pages, as_json: bool) -> int:
         except ValueError:
             pass
         folder = p.parent.name
+        item["attempts"] = item.get("attempts", 1) + 1
+        item["failedAt"] = now()
+        store.save(folder, item)  # before the page is opened: this run may not live to count it
         try:
             content = pages.run("fetch", item["url"], [])
         except HelperDown:
@@ -1144,15 +1151,13 @@ def retry_failed(store: Store, pages: Pages, as_json: bool) -> int:
             markdown = content.pop("markdown")
             item.update({k: v for k, v in content.items() if v is not None}, status="extracted")
             item["title"] = settle_title(item, [], markdown)
+            tried = item["attempts"]
             for k in ("failure", "attempts", "failedAt"):
                 item.pop(k, None)
             store.save(folder, item, markdown)
             recovered += 1
-            print(f"retried   items/{folder}  extracted on attempt {item.get('attempts', 0) + 1}", file=sys.stderr)
+            print(f"retried   items/{folder}  extracted on attempt {tried}", file=sys.stderr)
         else:
-            item["attempts"] = item.get("attempts", 1) + 1
-            item["failedAt"] = now()
-            store.save(folder, item)
             print(f"retried   items/{folder}  still failing ({item['attempts']}/{RETRY_MAX})", file=sys.stderr)
         if as_json:
             print(json.dumps({"item": f"items/{folder}", "status": item["status"], "title": item.get("title"), "failure": item.get("failure"), "attempts": item.get("attempts")}))

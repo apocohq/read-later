@@ -47,7 +47,7 @@ const ReadLater = (() => {
 
   // Where the emphasis opened before `from` closes. A single star skips over **bold** inside it; at *** the inner one closes first.
   function star(s, from, two){
-    if (two){ let end = s.indexOf('**', from); while (end > from && s[end + 2] === '*') end++; return end; }
+    if (two){ const end = s.indexOf('**', from); return end > from && s[end + 2] === '*' && s.slice(from, end).replaceAll('**', '').split('*').length % 2 === 0 ? end + 1 : end; }
     for (let i = from; i < s.length && budget > 0; i++, budget--){
       if (s[i] !== '*') continue;
       if (s[i + 1] !== '*' || (s[i + 2] === '*' && i > from && !/\s/.test(s[i - 1]))) return i;
