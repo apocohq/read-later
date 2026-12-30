@@ -38,7 +38,8 @@ is extracted again, and the new text replaces the old when it is clearly larger 
 at least REDO_MIN_GROWTH more) or the analyzer had judged the old text `not-an-article`; the analysis
 is then dropped so it is redone. Items with highlights are never replaced.
 
-Content: captured HTML → readability; else fetch the URL, which may be HTML or a PDF (PyMuPDF layout
+Content: captured HTML → readability, or trafilatura when readability finds too little (product pages with
+many small sections); else fetch the URL, which may be HTML (same extraction) or a PDF (PyMuPDF layout
 → Markdown with headings and tables, no OCR, no images; PyMuPDF is installed on first use by
 `pdf_to_md.py`, a subprocess, so agents that never meet a PDF never download it); else the event's own `text`.
 
@@ -198,8 +199,12 @@ def folder_name(captured_at: str, title: str | None, canonical: str) -> str:
 
 # ---------- extraction ----------
 
+def count_words(md: str) -> int:
+    return len(re.sub(r"!\[[^\]]*\]\([^)]*\)", "", md).split())
+
+
 def extract(html: str, url: str, extracted_by: str) -> dict | None:
-    """Body via readability + markdownify (keeps images and links); metadata via trafilatura."""
+    """Body via readability + markdownify (keeps images and links), else via trafilatura; metadata via trafilatura."""
     try:
         doc = Document(html, url=url)
         body = doc.summary(html_partial=True)
@@ -209,7 +214,10 @@ def extract(html: str, url: str, extracted_by: str) -> dict | None:
     md = markdownify(body, heading_style="ATX", strip=["script", "style"])
     md = re.sub(r"\]\((?!https?://|data:|#)([^)\s]+)\)", lambda m: f"]({urljoin(url, m.group(1))})", md)  # absolutize
     md = re.sub(r"\n{3,}", "\n\n", md).strip()
-    words = len(re.sub(r"!\[[^\]]*\]\([^)]*\)", "", md).split())
+    if count_words(md) < MIN_WORDS:
+        # readability wants one article-like block; trafilatura gathers text spread over many sections
+        md = trafilatura.extract(html, url=url, output_format="markdown", include_links=True, include_images=True, include_comments=False) or ""
+    words = count_words(md)
     if words < MIN_WORDS:
         return None
     meta = trafilatura.extract_metadata(html, default_url=url)
