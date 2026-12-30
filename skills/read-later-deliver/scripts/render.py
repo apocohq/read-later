@@ -6,7 +6,8 @@ Render the read-later library page: assets/template.html, and its data from the 
 
 Reads STATE_DIR/queue.json (order and buckets, from read-later-rank) and, for each
 entry, items/<folder>/item.json (analysis, metadata) and highlights.json (the reader's
-highlights, when any), and writes STATE_DIR/library.json. The template is copied to
+highlights, when any), adds the finished articles (status done, in items/ or done/) for
+the Read shelf, and writes STATE_DIR/library.json. The template is copied to
 STATE_DIR/queue.html as it is; the page reads library.json as DAM page data, under the
 name data/library.json, so both files are published in one call. The article text (content.md) is not in the page: the page loads it
 from server.py (GET /items/<folder>/content, which calls article_text below) when the
@@ -36,6 +37,8 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 BUCKETS = ("read_today", "read_next", "later")
+READ_SHELF = 200  # finished articles on the page, newest first; the rest stay on the agent
+WORDS_PER_MINUTE = 230  # same as read-later-rank
 MAX_ARTICLE_WORDS = 12000  # keep one article well under the bridge's 1 MiB per response
 
 
@@ -100,7 +103,24 @@ def entry(root: Path, e: dict, bucket: str) -> dict:
         "text": (folder / "content.md").exists(),  # the page loads it from the server
         "highlights": highlights,
         "via": via(item),
+        **({"doneAt": item.get("doneAt")} if bucket == "read" else {}),
     }
+
+
+def finished(root: Path) -> list[dict]:
+    """Queue-like entries for the Read shelf: items the reader finished, from the pool and from done/ (where prune moves them)."""
+    found = {}
+    for pool in ("items", "done"):
+        for p in (root / pool).glob("*/item.json"):
+            try:
+                item = json.loads(p.read_text())
+            except (OSError, ValueError):
+                continue
+            if item.get("status") != "done" or p.parent.name in found:
+                continue
+            minutes = item["durationSeconds"] / 60 if item.get("durationSeconds") else (item.get("words") or 0) / WORDS_PER_MINUTE
+            found[p.parent.name] = (item.get("doneAt") or "", {"item": f"{pool}/{p.parent.name}", "minutes": max(1, round(minutes))})
+    return [e for _, e in sorted(found.values(), key=lambda x: (x[0], x[1]["item"]), reverse=True)[:READ_SHELF]]
 
 
 def live(root: Path, e: dict) -> bool:
@@ -147,6 +167,7 @@ def main(argv: list[str]) -> int:
         return 3
     queue = json.loads(qpath.read_text())
     items = [entry(root, e, b) for b in BUCKETS for e in queue.get("buckets", {}).get(b, []) if live(root, e)]
+    items += [entry(root, e, "read") for e in finished(root)]
     attention = [a for a in queue.get("attention", []) if isinstance(a, dict) and a.get("url")]
     topics = [t for t in queue.get("topics", []) if isinstance(t, dict) and t.get("label")]
     template_path = root / "template.html" if (root / "template.html").exists() else SKILL_DIR / "assets" / "template.html"
