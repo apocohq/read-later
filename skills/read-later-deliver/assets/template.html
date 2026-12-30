@@ -207,6 +207,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
+/*ARTICLE_JS*/
 (async function(){
   // The library is DAM page data, published with the page. DAM reads this script at publish and refuses it unless every
   // bridge call is written out as platform.request(...), platform.sendPrompt(...) or platform.data.json(...): no aliases.
@@ -218,6 +219,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
   const items = DATA.items || [];
   const HUES = {'ai-and-agents':[262,48],'engineering':[204,42],'product':[338,40],'business-and-strategy':[28,55],'leadership':[150,30],'research':[190,35],'news':[0,45],'personal':[95,30],'other':[220,10]};
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const href = u => esc(ReadLater.webUrl(u) || '#');  // an address from outside goes into the page only when it is http(s)
   const domain = u => { try { return new URL(u).hostname.replace(/^www\./,''); } catch { return u; } };
 
   // one monochrome mark per known publisher, drawn inline: the page cannot load an image from anywhere else
@@ -262,13 +264,13 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
     const why = n => n.kind === 'fetch' ? (n.final ? `could not fetch it in ${n.attempts} tries; no more retries` : `could not fetch the article${n.attempts > 1 ? ` (${n.attempts} attempts)` : ''}`)
       : n.kind === 'slack' ? `shared by ${n.by || 'someone'} on Slack; ${n.reason || 'cannot fetch'}` : `analysis failed: ${n.reason || ''}`;
     box.innerHTML = `<h2>Needs attention <small>${needs.length}</small><button type="button" class="chip" id="open-all">Open all ↗</button></h2>` +
-      `<ul>${needs.map(n => `<li><span class="t">${esc(n.title||n.url)}</span><span>${esc(domain(n.url))}</span><span class="why">${esc(why(n))}</span><a href="${esc(n.url)}" target="_blank" rel="noopener">Open original ↗</a>${n.sourceRef ? `<a href="${esc(n.sourceRef)}" target="_blank" rel="noopener">Slack ↗</a>` : ''}</li>`).join('')}</ul>` +
+      `<ul>${needs.map(n => `<li><span class="t">${esc(n.title||n.url)}</span><span>${esc(domain(n.url))}</span><span class="why">${esc(why(n))}</span><a href="${href(n.url)}" target="_blank" rel="noopener">Open original ↗</a>${n.sourceRef ? `<a href="${href(n.sourceRef)}" target="_blank" rel="noopener">Slack ↗</a>` : ''}</li>`).join('')}</ul>` +
       '<p class="hint">The fix for every line: open it, let it load, then save it again with the extension. The next run replaces the line with a real item. Nothing to save? Archive it from the browser.</p>' +
       '<p class="hint" id="popup-blocked" hidden>Your browser blocked the tabs. Open the links one by one, or allow pop-ups for this page.</p>';
     // one gesture, one tab per link: the reader's loop is open → save again with the extension
     document.getElementById('open-all').addEventListener('click', () => {
       // no 'noopener' feature: with it every browser returns null and we could not tell a blocked tab from an open one
-      const blocked = needs.map(n => { const w = window.open(n.url, '_blank'); if (w) w.opener = null; return w; }).some(w => !w);
+      const blocked = needs.map(n => { const w = window.open(ReadLater.webUrl(n.url) || 'about:blank', '_blank'); if (w) w.opener = null; return w; }).some(w => !w);
       document.getElementById('popup-blocked').hidden = !blocked;
     });
     box.hidden = false;
@@ -278,7 +280,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
     const b = document.createElement('button'); b.className = 'tile'; b.setAttribute('aria-label', it.title || it.url);
     b.innerHTML = `
       <div class="cover${it.image ? ' has-art' : ''}" style="${colors(it.category)}">
-        ${it.image ? `<img class="art" src="${esc(it.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
+        ${it.image ? `<img class="art" src="${href(it.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
         <div class="head">
           <div class="kicker"><span class="cat">${esc(it.category||'')}</span><span class="marks">${it.mustRead ? '<span class="pill">must</span>' : ''}${it.contentType==='not-an-article' ? '<span class="pill soft">not an article</span>' : ''}${icon(it)}</span></div>
           ${it.topTopic ? `<div class="topic">${esc(it.topTopic)}</div>` : ''}
@@ -319,51 +321,11 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
     }
   }
 
-  // --- minimal markdown -> html (headings, lists, quotes, code, images, links, emphasis) ---
-  function md(src){
-    const lines = (src||'').split('\n'); let out = [], para = [], list = null, code = null;
-    const inline = s => esc(s)
-      .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (m,a,u) => /^https?:\/\//.test(u) ? `<img alt="${a}" src="${u}" loading="lazy">` : '')
-      .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (m,t,u) => /^https?:\/\//.test(u) ? `<a href="${u}" target="_blank" rel="noopener">${t}</a>` : t)
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>')
-      .replace(/&lt;br\s*\/?&gt;/gi, '<br>').replace(/&lt;\/?mark&gt;/gi, '')  // PDF extraction leftovers in older items
-      .replace(/(^|[\s(:])(https?:\/\/[^\s<)]+?)([.,;:)]?)(?=\s|$|<)/g, (m, pre, u, tail) => `${pre}<a href="${u}" target="_blank" rel="noopener">${u}</a>${tail}`)  // bare URLs (media descriptions)
-      .replace(/\u0001/g, '<br>');  // hard line breaks (two trailing spaces in the Markdown: chapter lists, credits)
-    // pipe tables (PDF extraction and many blogs): header row, separator row, body rows; cells may hold <br>
-    const cells = r => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => inline(c.trim()));
-    const isRow = s => /^\s*\|/.test(s || ''), isSep = s => /^\s*\|?\s*:?-{3,}/.test(s || '') && (s || '').includes('|');
-    const table = rows => '<div class="tbl"><table><thead><tr>' + cells(rows[0]).map(c => `<th>${c}</th>`).join('') + '</tr></thead><tbody>' +
-      rows.slice(2).map(r => '<tr>' + cells(r).map(c => `<td>${c}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>';
-    const flush = () => { if (para.length){ out.push('<p>'+inline(para.join(' '))+'</p>'); para = []; } if (list){ out.push(`</${list}>`); list = null; } };
-    for (let i = 0; i < lines.length; i++){
-      const raw = lines[i], l = raw.replace(/\s+$/,'');
-      if (code !== null){ if (/^```/.test(l)){ out.push('<pre><code>'+esc(code.join('\n'))+'</code></pre>'); code = null; } else code.push(l); continue; }
-      if (/^```/.test(l)){ flush(); code = []; continue; }
-      // a blank line inside a list (a "loose" list) keeps the list open, so numbering continues instead of restarting at 1
-      if (!l.trim()){ if (list && (list === 'ul' ? /^\s*[-*+]\s+/ : /^\s*\d+[.)]\s+/).test(lines[i+1] || '')) continue; flush(); continue; }
-      if (/^\s*<!--.*-->\s*$/.test(l)){ continue; }
-      if (isRow(l) && isSep(lines[i+1])){ flush(); const rows = []; while (i < lines.length && isRow(lines[i])) rows.push(lines[i++]); i--; out.push(table(rows)); continue; }
-      let m;
-      if ((m = l.match(/^(#{1,6})\s+(.*)/))){ flush(); const n = Math.min(3, m[1].length); out.push(`<h${n}>${inline(m[2])}</h${n}>`); continue; }
-      if (/^(-{3,}|\*{3,})$/.test(l)){ flush(); out.push('<hr>'); continue; }
-      if ((m = l.match(/^>\s?(.*)/))){ flush(); out.push('<blockquote>'+inline(m[1])+'</blockquote>'); continue; }
-      if ((m = l.match(/^\s*[-*+]\s+(.*)/))){ if (list!=='ul'){ flush(); list='ul'; out.push('<ul>'); } out.push('<li>'+inline(m[1])+'</li>'); continue; }
-      if ((m = l.match(/^\s*\d+[.)]\s+(.*)/))){ if (list!=='ol'){ flush(); list='ol'; out.push('<ol>'); } out.push('<li>'+inline(m[1])+'</li>'); continue; }
-      if (/^!\[[^\]]*\]\(/.test(l.trim())){ flush(); out.push('<p>'+inline(l.trim())+'</p>'); continue; }
-      if (list){ flush(); }
-      para.push(/  $/.test(raw) ? l.trim()+'\u0001' : l.trim());  // two trailing spaces = hard break; inline() turns the marker into <br>
-    }
-    flush(); if (code) out.push('<pre><code>'+esc(code.join('\n'))+'</code></pre>');
-    return out.join('\n');
-  }
-
   let hlChanged = () => {};  // set below: in live mode every edit is saved to the agent's server
 
   // --- highlights: kept in this browser while reading, sent to the agent as one JSON object ---
   // Anchors are W3C TextQuoteSelector (exact/prefix/suffix) plus TextPositionSelector (start/end) into the article's textContent.
   const HL = (() => {
-    const CTX = 32;
     const key = id => 'rl:hl:' + id;
     let storageOk = true;
     const COLORS = ['yellow','green','blue','pink','orange'];
@@ -404,46 +366,16 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
     }
     const newId = (p='h') => p + '-' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3);
 
-    // --- anchoring ---
-    function textNodes(root){ const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), out = []; let n; while ((n = w.nextNode())) out.push(n); return out; }
-    function offsetOf(root, node, offset){ const r = document.createRange(); r.selectNodeContents(root); r.setEnd(node, offset); return r.toString().length; }
-    function fromSelection(root){
-      const sel = window.getSelection(); if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
-      const r = sel.getRangeAt(0); if (!root.contains(r.startContainer) || !root.contains(r.endContainer)) return null;
-      const exact = r.toString(); if (!exact.trim()) return null;
-      const start = offsetOf(root, r.startContainer, r.startOffset), end = start + exact.length, text = root.textContent;
-      return { id: newId(), exact, prefix: text.slice(Math.max(0, start - CTX), start), suffix: text.slice(end, end + CTX), start, end, color: getColor(), createdAt: new Date().toISOString() };
-    }
-    function locate(text, h){
-      if (Number.isInteger(h.start) && text.slice(h.start, h.start + h.exact.length) === h.exact) return h.start;
-      const hits = []; for (let i = text.indexOf(h.exact); i !== -1; i = text.indexOf(h.exact, i + 1)) hits.push(i);
-      if (!hits.length) return -1; if (hits.length === 1) return hits[0];
-      const score = i => { const pre = text.slice(Math.max(0, i - CTX), i), suf = text.slice(i + h.exact.length, i + h.exact.length + CTX); let sc = 0;
-        for (let k = 1; k <= Math.min(pre.length, (h.prefix||'').length) && pre[pre.length-k] === h.prefix[h.prefix.length-k]; k++) sc++;
-        for (let k = 0; k < Math.min(suf.length, (h.suffix||'').length) && suf[k] === h.suffix[k]; k++) sc++; return sc; };
-      return hits.map(i => [score(i), i]).sort((a,b) => b[0]-a[0] || a[1]-b[1])[0][1];
-    }
-    function wrap(root, start, end, mk){
-      let pos = 0;
-      for (let node of textNodes(root)){
-        const len = node.data.length, ns = pos, ne = pos + len; pos = ne;
-        if (ne <= start || ns >= end || !len) continue;
-        if (start > ns) node = node.splitText(start - ns);
-        if (end < ne) node.splitText(end - Math.max(start, ns));
-        const m = mk(); node.parentNode.insertBefore(m, node); m.appendChild(node);
-      }
-    }
+    // --- anchoring (ReadLater, in article.js) ---
+    function fromSelection(root){ const at = ReadLater.fromSelection(root); return at && { id: newId(), ...at, color: getColor(), createdAt: new Date().toISOString() }; }
     function decorate(m, it, h){ m.className = 'hl'; m.dataset.id = h.id; m.dataset.c = COLORS.includes(h.color) ? h.color : 'yellow'; if (h.note) m.title = h.note; else m.removeAttribute('title'); return m; }
-    // Marks add no text, so offsets into root.textContent stay valid with other highlights already in place.
     function applyOne(root, it, h){
-      const at = locate(root.textContent, h); if (at < 0) return false;
-      wrap(root, at, at + h.exact.length, () => decorate(document.createElement('mark'), it, h));
+      const at = ReadLater.locate(root.textContent, h); if (at < 0) return false;
+      ReadLater.wrap(root, at, at + h.exact.length, () => decorate(document.createElement('mark'), it, h));
       return true;
     }
     function apply(root, it){ return current(it).filter(h => !applyOne(root, it, h)).map(h => h.id); }
-    function unwrap(root, id){
-      for (const m of root.querySelectorAll(`mark.hl[data-id="${cssEsc(id)}"]`)){ const parent = m.parentNode; while (m.firstChild) parent.insertBefore(m.firstChild, m); m.remove(); parent.normalize(); }
-    }
+    const unwrap = (root, id) => ReadLater.unwrap(root.querySelectorAll(`mark.hl[data-id="${cssEsc(id)}"]`));
     function restyle(root, it, id){ const h = current(it).find(x => x.id === id); root.querySelectorAll(`mark.hl[data-id="${cssEsc(id)}"]`).forEach(m => h && decorate(m, it, h)); }
     // --- outbox: the payload is highlights.json itself. In live mode the page PUTs it to the agent's server; otherwise it goes
     // to the clipboard and the reader pastes it to the agent, which writes it into the item folder verbatim. "done" adds one line.
@@ -559,14 +491,14 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
     const sc = (k, label, cls, score, reason) => `<div class="score" data-k="${k}" role="button" tabindex="0" aria-expanded="false"><div class="n"><span>${label}<span class="chev">▾</span></span><b>${esc(score ?? '–')}</b></div><div class="bar ${cls}">${slots(score)}</div><p>${esc(reason||'')}</p></div>`;
     pane.innerHTML = `
       <div class="head">
-        <div class="mini" style="${colors(it.category)}">${it.image ? `<img src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">` : ''}</div>
+        <div class="mini" style="${colors(it.category)}">${it.image ? `<img src="${href(it.image)}" alt="" referrerpolicy="no-referrer">` : ''}</div>
         <div style="min-width:0;flex:1">
           <h2 id="r-title" class="serif">${esc(it.title||it.url)}</h2>
           <div class="meta">
             ${isRead(it) ? (day(it.doneAt) ? `<span>read ${day(it.doneAt)}</span>` : '') : `<span title="Overall score, 0-10"><b>${score10(it.priority)}</b></span>`}<span>${esc(domain(it.url))}</span>${it.author ? `<span>${esc(it.author)}</span>` : ''}${it.published ? `<span>${esc(it.published)}</span>` : ''}
             <span>${it.kind ? esc(it.kind)+' · ' : ''}${esc(it.minutes)} min</span><span>${esc(it.category)}${it.contentType ? ' · '+esc(it.contentType.replaceAll('-',' ')) : ''}</span>
-            ${it.via && it.via.by ? `<span>shared by ${esc(it.via.by)}${it.via.ref ? ` <a href="${esc(it.via.ref)}" target="_blank" rel="noopener" title="Open the Slack message">↗</a>` : ''}</span>` : ''}
-            <a href="${esc(it.url)}" target="_blank" rel="noopener">Open original ↗</a>
+            ${it.via && it.via.by ? `<span>shared by ${esc(it.via.by)}${it.via.ref ? ` <a href="${href(it.via.ref)}" target="_blank" rel="noopener" title="Open the Slack message">↗</a>` : ''}</span>` : ''}
+            <a href="${href(it.url)}" target="_blank" rel="noopener">Open original ↗</a>
           </div>
           ${it.via && it.via.note ? `<p class="via">“${esc(it.via.note)}” <span>— ${esc(it.via.by || 'Slack')}</span></p>` : ''}
           <div class="tools" id="tools"></div>
@@ -608,11 +540,11 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
     function renderArticle(){
       const m = LIVE.mode();
       if (!waiting()){
-        article.innerHTML = it.markdown ? md(it.markdown) : '<p class="note">Full text not included.</p>';
+        if (it.markdown) article.replaceChildren(ReadLater.article(it.markdown)); else article.innerHTML = '<p class="note">Full text not included.</p>';
         orphans = HL.apply(article, it);
       } else {
         orphans = [];  // nothing to anchor to yet; not "not found"
-        const original = `<a href="${esc(it.url)}" target="_blank" rel="noopener">Read the original ↗</a>`;
+        const original = `<a href="${href(it.url)}" target="_blank" rel="noopener">Read the original ↗</a>`;
         if (m === 'checking') article.innerHTML = '<p class="note">Loading the article…</p>';
         else if (m === 'live'){
           article.innerHTML = '<p class="note">Loading the article…</p>';

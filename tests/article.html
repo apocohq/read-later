@@ -1,0 +1,57 @@
+<!doctype html><meta charset="utf-8"><title>article.js tests</title>
+<!-- Open in a browser: articles from hostile pages must stay text. Prints one line per case and RESULT at the end. -->
+<pre id="r"></pre><div id="o" hidden></div>
+<script src="../skills/read-later-deliver/assets/article.js"></script>
+<script>
+const hostile = [
+  '![x](https://a.invalid/[y](https://b/onerror=PWN(1)//))', '![x](https://a.invalid/[y](https://b/onerror=window.PWNED=1//))',
+  '[a](https://a/[b](https://b/onmouseover=window.PWNED=1//))', '![x](https://a.invalid/`y`onerror=window.PWNED=1//)',
+  '![**x](https://a.invalid/**/onerror=window.PWNED=1//)', '<img src=x onerror=window.PWNED=1>', '<script>window.PWNED=1<\/script>',
+  '[x](javascript:window.PWNED=1)', '[x](JaVaScRiPt:window.PWNED=1)', '[x](\u0001javascript:window.PWNED=1)', '![x](data:text/html,<script>window.PWNED=1<\/script>)',
+  '[x](data:text/html;base64,PHNjcmlwdD4=)', '[x](https://a" onclick="window.PWNED=1)', '![" onerror="window.PWNED=1](https://a.invalid/x.png)', "![' onerror='window.PWNED=1](https://a.invalid/x.png)",
+  '| <img src=x onerror=window.PWNED=1> | b |\n|---|---|\n| [x](javascript:window.PWNED=1) | <svg onload=window.PWNED=1> |', '# <iframe srcdoc="<script>parent.PWNED=1<\/script>">',
+  '```\n<\/code><\/pre><img src=x onerror=window.PWNED=1>\n```', '> <style>*{display:none}<\/style>', '- <a href="javascript:window.PWNED=1">x<\/a>', '<br onclick=window.PWNED=1>', '`<img src=x onerror=window.PWNED=1>`',
+  'https://a/"onmouseover=window.PWNED=1', '<form action=https://e><input name=x autofocus onfocus=window.PWNED=1></form>', '<base href="https://evil/">', '<meta http-equiv=refresh content="0;url=https://evil/">',
+  '*[x](https://a/*onerror=window.PWNED=1*)*', '**![a](https://a.invalid/x)**<math><mi//xlink:href="data:x,<script>window.PWNED=1<\/script>">', '&lt;img src=x onerror=window.PWNED=1&gt;', '\u0001<img src=x onerror=window.PWNED=1>\u0001',
+];
+const TAGS = new Set('a b i code pre p h1 h2 h3 hr ul ol li blockquote div table thead tbody tr th td img br'.split(' '));
+const ATTRS = { a: ['href', 'target', 'rel'], img: ['alt', 'src', 'loading', 'referrerpolicy'], div: ['class'] };
+const html = s => { const d = document.createElement('div'); d.append(ReadLater.article(s)); return d; };
+const same = [
+  ['# T\n\nHi **b** and *i* `c`', '<h1>T</h1><p>Hi <b>b</b> and <i>i</i> <code>c</code></p>'],
+  ['1. a\n\n2. b\n\nend', '<ol><li>a</li><li>b</li></ol><p>end</p>'], ['- a\n- b\n1. c', '<ul><li>a</li><li>b</li></ul><ol><li>c</li></ol>'],
+  ['a  \nb', '<p>a<br> b</p>'], ['> q', '<blockquote>q</blockquote>'], ['---', '<hr>'], ['```\nx < y\n```', '<pre><code>x &lt; y</code></pre>'], ['```\nopen', '<pre><code>open</code></pre>'],
+  ['see https://e.com/a.', '<p>see <a href="https://e.com/a" target="_blank" rel="noopener noreferrer">https://e.com/a</a>.</p>'],
+  ['[w](https://en.wikipedia.org/wiki/A_(b))', '<p><a href="https://en.wikipedia.org/wiki/A_(b)" target="_blank" rel="noopener noreferrer">w</a></p>'],
+  ['[t](https://e.com/ "Title")', '<p><a href="https://e.com/" target="_blank" rel="noopener noreferrer">t</a></p>'],
+  ['[![alt](https://e.com/i.png)](https://e.com/)', '<p><a href="https://e.com/" target="_blank" rel="noopener noreferrer"><img alt="alt" loading="lazy" referrerpolicy="no-referrer" src="https://e.com/i.png"></a></p>'],
+  ['a [note] b [x](/rel) c', '<p>a [note] b x c</p>'], ['2 ** 3', '<p>2 ** 3</p>'], ['snake_case * x', '<p>snake_case * x</p>'], ['', ''],
+  ['|a|b|\n|---|---|\n|1|2|', '<div class="tbl"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>'],
+];
+(async () => {
+  const out = [], fail = m => out.push('FAIL ' + m);
+  window.PWN = window.PWNED = undefined;
+  for (const s of hostile){
+    const d = html(s); document.getElementById('o').append(d);
+    for (const e of d.querySelectorAll('*')){
+      if (!TAGS.has(e.localName)) fail(`${s}: <${e.localName}>`);
+      for (const a of e.attributes) if (!(ATTRS[e.localName] || []).includes(a.name)) fail(`${s}: ${e.localName}[${a.name}]`);
+      for (const k of ['href', 'src']) if (e.hasAttribute(k) && !/^https?:\/\//.test(e.getAttribute(k))) fail(`${s}: ${k}=${e.getAttribute(k)}`);
+    }
+  }
+  for (const [s, want] of same){ const got = html(s).innerHTML; if (got !== want) fail(`${JSON.stringify(s)}\n  got  ${got}\n  want ${want}`); }
+  for (const [n, s] of [['open brackets', '['.repeat(300000)], ['images', '![a]('.repeat(100000)], ['stars', '*a '.repeat(200000)], ['ticks', '`` '.repeat(200000)], ['nested', '[a'.repeat(5000) + '](https://e.com)'.repeat(5000)], ['urls', 'https://a '.repeat(30000)]]){
+    const t = performance.now(); html(s); const ms = Math.round(performance.now() - t); out.push(`${n}: ${ms} ms`); if (ms > 2000) fail(`${n} took ${ms} ms`);
+  }
+  for (const u of ['javascript:1', ' javascript:1', 'data:x', '//x', 'https://', null, {}]) if (ReadLater.webUrl(u)) fail(`webUrl ${u}`);
+  // a highlight keeps its place across marks
+  const d = html('one two **three** four two'), h = { exact: 'two', start: 999, prefix: 'four ', suffix: '' }, at = ReadLater.locate(d.textContent, h);
+  if (at !== d.textContent.lastIndexOf('two')) fail('locate ' + at);
+  ReadLater.wrap(d, 4, 13, () => document.createElement('mark')); if (d.textContent !== 'one two three four two' || d.querySelectorAll('mark').length !== 2) fail('wrap ' + d.innerHTML);
+  ReadLater.unwrap(d.querySelectorAll('mark')); if (d.querySelector('mark')) fail('unwrap');
+  await new Promise(r => setTimeout(r, 3000));
+  if (window.PWNED !== undefined) fail('an article ran code');
+  const bad = out.filter(l => l.startsWith('FAIL')).length;
+  document.getElementById('r').textContent = `RESULT ${bad ? bad + ' failed' : 'ok'} (${hostile.length} hostile, ${same.length} format)\n` + out.join('\n');
+})();
+</script>

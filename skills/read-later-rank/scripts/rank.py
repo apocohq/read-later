@@ -187,6 +187,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--today", type=int, default=3, help="items in Read today (default 3)")
     ap.add_argument("--next", dest="next_", type=int, default=4, help="items in Read next (default 4)")
     ap.add_argument("--json", action="store_true", help="print queue.json to stdout instead of the text view")
+    ap.add_argument("--summary", action="store_true", help="print only counts and topic labels, as one JSON object: no titles or text from the web")
     args = ap.parse_args(argv)
     root = Path(args.state_dir).expanduser().resolve()
     if not (root / "items").is_dir():
@@ -230,6 +231,9 @@ def main(argv: list[str]) -> int:
              "buckets": {k: [{kk: vv for kk, vv in e.items() if kk != "analysis"} | {"tldr": e["analysis"]["tldr"], "category": e["analysis"]["category"], "topics": e["analysis"]["topics"]} for e in v] for k, v in buckets.items()},
              "attention": needs}
     (root / "queue.json").write_text(json.dumps(queue, indent=2, ensure_ascii=False) + "\n")
+    if args.summary:
+        print(json.dumps({**{k: len(v) for k, v in buckets.items()}, "skipped": skipped, "attention": len(needs), "topics": [t["label"] for t in topic_index[:10]]}))
+        return 0
     print(json.dumps(queue, indent=2, ensure_ascii=False) if args.json else render_md(buckets, today, needs))
     print(f"ranked {len(ranked)} item(s), skipped {skipped} (unanalyzed or outdated analysis, done, archived or stale news), "
           f"{len(needs)} need attention" + (f" ({dropped} already saved)" if dropped else ""), file=sys.stderr)
