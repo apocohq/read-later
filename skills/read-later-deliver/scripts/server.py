@@ -67,10 +67,13 @@ def make_handler(root: Path):
         def route(self) -> None:
             path = self.path.split("?", 1)[0]
             try:
-                if path == "/health" and self.command == "GET":
+                if path == "/health":
+                    if self.command != "GET":
+                        self.reply(405, {"error": f"{self.command} not allowed on {path}"})
+                        return
                     self.reply(200, {"app": APP, "version": VERSION, "pid": os.getpid(), "stateDir": str(root)})
                     return
-                size = int(self.headers.get("Content-Length") or 0)
+                size = int(self.headers.get("Content-Length") or 0) if self.command in ("PUT", "PATCH") else 0
                 if size > MAX_BODY:
                     self.reply(413, {"error": "body too large"})
                     return

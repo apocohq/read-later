@@ -198,7 +198,11 @@ def main(argv: list[str]) -> int:
     today = datetime.now(timezone.utc).date()
     ranked, skipped, needs, have = [], 0, [], set()
     for p in sorted((root / "items").glob("*/item.json")):
-        item = json.loads(p.read_text())
+        try:
+            item = json.loads(p.read_text())
+        except (OSError, ValueError):
+            print(f"skip unreadable items/{p.parent.name}/item.json", file=sys.stderr)
+            continue
         if item.get("status") != "failed":
             have.add(same_page(item.get("url")))  # the reader has the page itself; nothing to look at
         if att := attention(p.parent.name, item):

@@ -3,7 +3,7 @@ name: read-later-rank
 description: Reweighs the reader's topic interests from their context, then ranks analyzed read-later items into tonight's queue (three picks for tonight, a few for next, the rest later) from topic weights and article scores. Use when asked what to read, to build or refresh the read-later queue, or after read-later-analyze has run.
 compatibility: Python 3.11+, standard library only.
 metadata:
-  version: "0.1"
+  version: "0.2"
 ---
 
 # Read Later · Rank
@@ -12,7 +12,7 @@ Turns analyzed items into a short queue. Relevance comes from the reader's **top
 
 ## Available scripts
 
-- **`scripts/rank.py`** — writes `queue.json` (order, buckets, priority, relevance, and an `attention` list of items whose fetch or analysis failed, plus the links the Slack sweep set aside; a link the reader has since saved from the browser drops off the list, and a fetch out of retries is marked `final`) into the state dir and prints a short text view. `--help` for flags, `--json` to print the JSON instead.
+- **`scripts/rank.py`** — writes `queue.json` (order, buckets, priority, relevance, and an `attention` list of items whose fetch or analysis failed, plus the links the Slack sweep set aside; a link the reader has since saved from the browser drops off the list, and a fetch out of retries is marked `final`) into the state dir and prints a short text view. `--help` for flags, `--json` to print the JSON instead, `--summary` for counts and the top topic labels only (no titles).
 
 ## Run
 

@@ -3,7 +3,7 @@ name: read-later-deliver
 description: Publishes the read-later queue as one interactive artifact in the DAM artifact library, updating the same artifact each time the queue changes, and runs the small server the page saves highlights, Done, Archive and Delete to. Use after read-later-rank, when asked to publish or show the reading queue, on the daily schedule, when asked to start the read-later server, or when the reader pastes a "Read later highlights" JSON (highlights.json) or says they are done reading.
 compatibility: DAM agent with the dam CLI 0.3 or later, the platform's own DAM connection (its "Make and share artifacts" switch on) and interactive artifacts (the reader turns on Interactive artifacts in DAM's settings). Python 3.11+, standard library only.
 metadata:
-  version: "0.4"
+  version: "0.5"
 ---
 
 # Read Later · Deliver
@@ -78,6 +78,10 @@ Do not read `queue.html` or `library.json` into your context; they are generated
 | `PATCH /items/<folder>` `{"status": "done" \| "archived"}` | the same change as ingest's `done` and `remove` events |
 | `PATCH /items/<folder>` `{"status": "unread"}` | puts a finished item back in the queue, out of `done/` if prune moved it |
 | `DELETE /items/<folder>` | removes the folder from `items/`, `done/` or `archive/`, like a `delete` event |
+
+The rules behind these calls are in `scripts/library_api.py`. An agent that already serves an interactive artifact of its own can mount them there instead of running `server.py`: `library_api.handle(state_dir, method, path, body)` returns `(status, document)`. It adds `GET /library` (every article with its analysis, bucket and highlights, the data for a page) and `GET /search?q=`. `PUT …/highlights` with `"base"` (the `highlightsAt` the page last saw) answers 409 with the current highlights when another page saved first.
+
+**Article text becomes page content only through `assets/article.js`** (`render.py` puts it into the template at `/*ARTICLE_JS*/`). It builds DOM nodes and never markup, so text from a web page cannot run code in a page that can change items and prompt you. A custom `template.html` must use it too.
 
 Each change appends a line to `feedback.jsonl` (`via page`); highlights only when their count changes.
 

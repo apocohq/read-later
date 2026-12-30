@@ -57,6 +57,7 @@ def library(root: Path) -> dict:
     path = root / "queue.json"
     queue = json.loads(path.read_text()) if path.exists() else {}
     items = [entry(root, e, b) for b in BUCKETS for e in queue.get("buckets", {}).get(b, []) if live(root, e)]
+    items += [entry(root, e, "later") for e in reopened(root, queue)]
     items += [entry(root, e, "read") for e in finished(root)]
     return {"generatedAt": queue.get("generatedAt"), "items": items,
             "attention": [a for a in queue.get("attention", []) if isinstance(a, dict) and a.get("url")],
@@ -85,12 +86,13 @@ def entry(root: Path, e: dict, bucket: str) -> dict:
     folder = root / e["item"]
     item = json.loads((folder / "item.json").read_text()) if (folder / "item.json").exists() else {}
     a = item.get("analysis") or {}
-    highlights = []
+    highlights, highlights_at = [], None
     if (folder / "highlights.json").exists():
         try:
             doc = json.loads((folder / "highlights.json").read_text())
             found = doc.get("highlights") if isinstance(doc, dict) else None
             if isinstance(found, list):
+                highlights_at = doc.get("updatedAt")
                 highlights = [h for h in found if isinstance(h, dict) and isinstance(h.get("id"), str) and isinstance(h.get("exact"), str)]
             else:
                 print(f"warning: {folder.name}/highlights.json has no highlights list; ignored", file=sys.stderr)
@@ -123,6 +125,7 @@ def entry(root: Path, e: dict, bucket: str) -> dict:
         "notes": e.get("notes", []),
         "text": (folder / "content.md").exists(),  # the page loads it from the server
         "highlights": highlights,
+        "highlightsAt": highlights_at,
         "via": via(item),
         **({"doneAt": item.get("doneAt")} if bucket == "read" else {}),
     }
@@ -139,9 +142,27 @@ def finished(root: Path) -> list[dict]:
                 continue
             if item.get("status") != "done" or p.parent.name in found:
                 continue
-            minutes = item["durationSeconds"] / 60 if item.get("durationSeconds") else (item.get("words") or 0) / WORDS_PER_MINUTE
-            found[p.parent.name] = (item.get("doneAt") or "", {"item": f"{pool}/{p.parent.name}", "minutes": max(1, round(minutes))})
+            found[p.parent.name] = (item.get("doneAt") or "", {"item": f"{pool}/{p.parent.name}", "minutes": minutes_of(item)})
     return [e for _, e in sorted(found.values(), key=lambda x: (x[0], x[1]["item"]), reverse=True)[:READ_SHELF]]
+
+
+def reopened(root: Path, queue: dict) -> list[dict]:
+    """Items the reader put back after rank wrote the queue: not in it, and not finished either. The next rank places them."""
+    listed = {e.get("item") for b in queue.get("buckets", {}).values() for e in b}
+    out = []
+    for p in sorted((root / "items").glob("*/item.json")):
+        try:
+            item = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        name = f"items/{p.parent.name}"
+        if name not in listed and item.get("status") == "analyzed" and str(item.get("reopenedAt") or "") > str(queue.get("generatedAt") or ""):
+            out.append({"item": name, "minutes": minutes_of(item)})
+    return out
+
+
+def minutes_of(item: dict) -> int:
+    return max(1, round(item["durationSeconds"] / 60 if item.get("durationSeconds") else (item.get("words") or 0) / WORDS_PER_MINUTE))
 
 
 def live(root: Path, e: dict) -> bool:

@@ -3,7 +3,7 @@ name: read-later-ingest
 description: Ingests the read-later inbox. Turns pages bookmarked from the Chrome extension (JSON events under ~/work/read-later/inbox) into deduplicated items with clean Markdown articles under ~/work/read-later/items. Use when asked to process or ingest the read-later inbox, or before evaluating or ranking read-later items.
 compatibility: Requires uv (ships in the DAM agent image; its bootstrap needs tuf-repo-cdn.sigstore.dev and mise-versions.jdx.dev reachable) and network access to pypi.org on first run.
 metadata:
-  version: "0.3"
+  version: "0.4"
 ---
 
 # Read Later · Ingest
@@ -29,7 +29,22 @@ UV_CACHE_DIR=~/work/.cache/uv uv run scripts/ingest.py ~/work/read-later
 - If the command prints `mise` lines about installing uv and hangs, the agent lacks the network rules for uv's bootstrap (`tuf-repo-cdn.sigstore.dev`, `mise-versions.jdx.dev`). Report it and stop; the owner adds them with `dam network create`.
 - The script is idempotent. Run it as often as you like; an empty inbox is a no-op.
 - stdout: one line per item (`extracted` / `failed` / with `--json`, one object each). stderr: one line per dropped, merged or archived event, then a summary. Every inbox file is accounted for in one of the two.
-- Exit code 0 even when some items fail; failures are recorded on the item.
+- Exit code 0 even when some items fail; failures are recorded on the item. 1 is an unexpected error, 2 a bad argument or a helper that cannot be used, 3 a wrong state dir.
+- A page that breaks the extraction (a crash, a timeout) stays in `inbox/` for the next run. After three runs it becomes a `failed` item, and its event moves to `inbox/failed/`.
+
+## On an agent that holds other access: a fetch helper
+
+Parsing a web page runs large libraries on text a stranger wrote. On an agent that also holds mail, chat or code access, let a **helper** do it: a sub-agent of yours that holds no connection at all.
+
+```bash
+UV_CACHE_DIR=~/work/.cache/uv uv run scripts/ingest.py --helper <name> --summary ~/work/read-later
+```
+
+- `{"helper": "<name>"}` in `~/work/read-later/ingest.json` does the same as `--helper`. The name must be free in the whole DAM account.
+- The script makes the helper, takes away every connection before each run, puts its own code there, and sends one page at a time over SSH. It takes back only the fields it knows. It **never** falls back to parsing here: when the helper cannot be used, it exits with 2 and the inbox waits.
+- You need the `create-sub-agents` switch, and the owner gives the helper network access once: `dam network apply-preset <helper id> --preset all --yes`. The error line names the id.
+- Never give the helper a connection or a file, and never prompt it yourself.
+- `--summary` prints only counts, as one JSON object. Titles, addresses and errors go to `ingest.log`, which is for the reader, not for you.
 
 ## What it does, in order
 

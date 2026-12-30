@@ -45,6 +45,18 @@ const ReadLater = (() => {
     return { label: s.slice(at + 1, mid), url: s.slice(mid + 2, end).trim().split(/\s/)[0], end: end + 1 };
   }
 
+  // Where the emphasis opened before `from` closes. A single star skips over **bold** inside it.
+  function star(s, from, two){
+    if (two) return s.indexOf('**', from);
+    for (let i = from; i < s.length && budget > 0; i++, budget--){
+      if (s[i] !== '*') continue;
+      if (s[i + 1] !== '*') return i;
+      const end = s.indexOf('**', i + 2); if (end === -1) return -1;
+      i = end + 1;
+    }
+    return -1;
+  }
+
   // One line of text → nodes. `inLink` stops a link inside a link.
   function inline(s, depth = 0, inLink = false){
     if (depth > MAX_DEPTH) return [document.createTextNode(s)];
@@ -66,8 +78,9 @@ const ReadLater = (() => {
         i = m.end; continue;
       }
       if (c === '*'){
-        const two = s[i + 1] === '*', from = i + (two ? 2 : 1), end = s.indexOf('*', from);
-        if (end > from && (!two || s[end + 1] === '*')){ put(el(two ? 'b' : 'i', inline(s.slice(from, end), depth + 1, inLink))); i = end + (two ? 2 : 1); continue; }
+        if (s.startsWith('***', i) && (m = s.indexOf('***', i + 3)) > i + 3){ put(el('b', [el('i', inline(s.slice(i + 3, m), depth + 1, inLink))])); i = m + 3; continue; }
+        const two = s[i + 1] === '*', from = i + (two ? 2 : 1), end = star(s, from, two);
+        if (end > from){ put(el(two ? 'b' : 'i', inline(s.slice(from, end), depth + 1, inLink))); i = end + (two ? 2 : 1); continue; }
         if (two){ text += '**'; i += 2; continue; }
       }
       if (c === '<' && (m = /^<(br\s?\/?|\/?mark)>/i.exec(s.slice(i, i + 8)))){  // PDF extraction leftovers
@@ -89,13 +102,16 @@ const ReadLater = (() => {
     const root = document.createDocumentFragment(), lines = String(src || '').split('\n');
     let para = [], list = null, code = null;
     budget = 5e6;
-    const add = (tag, text) => root.append(el(tag, inline(text)));
-    const pre = rows => root.append(el('pre', [el('code', [rows.join('\n')])]));
-    const isRow = s => /^\s*\|/.test(s || ''), isSep = s => /^\s*\|?\s*:?-{3,}/.test(s || '') && (s || '').includes('|');
+    // One newline of text between blocks and around list items. It shows nowhere, but highlights are offsets into this
+    // text: without it the stored ones move, and a quote across two paragraphs is not found.
+    const put = node => root.append(...(root.firstChild ? ['\n', node] : [node]));
+    const add = (tag, text) => put(el(tag, inline(text)));
+    const pre = rows => put(el('pre', [el('code', [rows.join('\n')])]));
+    const isRow = s => /^\s*\|/.test(s || ''), isSep = s => /^\s*\|?\s*:?-{3,}/.test((s || '').slice(0, 200)) && s.includes('|');
     const cells = (r, tag) => el('tr', r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => el(tag, inline(c.trim()))));
-    const table = rows => root.append(el('div', [el('table', [el('thead', [cells(rows[0], 'th')]), el('tbody', rows.slice(2).map(r => cells(r, 'td')))])], 'tbl'));
+    const table = rows => put(el('div', [el('table', [el('thead', [cells(rows[0], 'th')]), el('tbody', rows.slice(2).map(r => cells(r, 'td')))])], 'tbl'));
     const flush = () => { if (para.length){ add('p', para.join(' ')); para = []; } list = null; };
-    const item = (tag, text) => { if (!list || list.localName !== tag){ flush(); list = el(tag); root.append(list); } list.append(el('li', inline(text))); };
+    const item = (tag, text) => { if (!list || list.localName !== tag){ flush(); list = el(tag, ['\n']); put(list); } list.append(el('li', inline(text)), '\n'); };
     for (let i = 0; i < lines.length; i++){
       const raw = lines[i], l = raw.trimEnd(); let m;
       if (code){ if (/^```/.test(l)){ pre(code); code = null; } else code.push(l); continue; }
@@ -105,7 +121,7 @@ const ReadLater = (() => {
       if (/^\s*<!--.*-->$/.test(l)) continue;
       if (isRow(l) && isSep(lines[i + 1])){ flush(); const rows = []; while (i < lines.length && isRow(lines[i])) rows.push(lines[i++]); i--; table(rows); continue; }
       if ((m = l.match(/^(#{1,6})\s+(.*)/))){ flush(); add('h' + Math.min(3, m[1].length), m[2]); continue; }
-      if (/^(-{3,}|\*{3,})$/.test(l)){ flush(); root.append(el('hr')); continue; }
+      if (/^(-{3,}|\*{3,})$/.test(l)){ flush(); put(el('hr')); continue; }
       if ((m = l.match(/^>\s?(.*)/))){ flush(); add('blockquote', m[1]); continue; }
       if ((m = l.match(/^\s*[-*+]\s+(.*)/))){ item('ul', m[1]); continue; }
       if ((m = l.match(/^\s*\d+[.)]\s+(.*)/))){ item('ol', m[1]); continue; }
@@ -125,7 +141,8 @@ const ReadLater = (() => {
     const r = sel.getRangeAt(0); if (!root.contains(r.startContainer) || !root.contains(r.endContainer)) return null;
     const exact = r.toString(); if (!exact.trim()) return null;
     const start = offsetOf(root, r.startContainer, r.startOffset), end = start + exact.length, text = root.textContent;
-    return { exact, prefix: text.slice(Math.max(0, start - CTX), start), suffix: text.slice(end, end + CTX), start, end };
+    const whole = s => s.replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '');  // the cut can halve an emoji, and half of one cannot be saved
+    return { exact, prefix: whole(text.slice(Math.max(0, start - CTX), start)), suffix: whole(text.slice(end, end + CTX)), start, end };
   }
   function locate(text, h){
     if (Number.isInteger(h.start) && text.slice(h.start, h.start + h.exact.length) === h.exact) return h.start;

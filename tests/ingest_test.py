@@ -15,7 +15,8 @@ elif a[:2] == ["connection", "list"]: print(json.dumps([{"id": c} for c in st["h
 elif a[:2] == ["connection", "revoke"]: st["held"] = st["held"] if st.get("stuck") else []
 s.write_text(json.dumps(st))
 '''
-SSH = '#!/bin/bash\n[ -n "$SSH_DOWN" ] && exit 255\nexport HOME="$HELPER_HOME"; cd "$HOME"; unset PLATFORM_AGENT_ID; exec bash -c "${@: -1}"\n'
+SSH = '#!/bin/bash\n[ -n "$SSH_DOWN" ] && { echo "PAGE TEXT" >&2; exit 255; }\ncase "${@: -1}" in *--extract*) [ -n "$ANSWER" ] && { echo "$ANSWER"; exit 0; }; [ -n "$CRASH" ] && { echo "PAGE TEXT" >&2; exit "$CRASH"; };; esac\nexport HOME="$HELPER_HOME"; cd "$HOME"; unset PLATFORM_AGENT_ID; exec bash -c "${@: -1}"\n'
+TIMEOUT = '#!/bin/bash\nshift; exec "$@"\n'
 CURL = '#!/bin/bash\n[ -n "$NO_NET" ] && exit 28; exit 0\n'
 
 
@@ -23,7 +24,7 @@ class Ingest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = Path(self.tmp.name)
         self.root = t / "state"; (self.root / "inbox").mkdir(parents=True); (t / "bin").mkdir(); (t / "home").mkdir()
-        for n, body in (("dam", DAM), ("ssh", SSH), ("curl", CURL)):
+        for n, body in (("dam", DAM), ("ssh", SSH), ("curl", CURL), ("timeout", TIMEOUT)):
             (t / "bin" / n).write_text(body); (t / "bin" / n).chmod(0o755)
         self.fake = t / "fake.json"; self.fake.write_text(json.dumps({"agents": [{"id": "agent-other", "name": "helper", "parentId": "agent-else"}], "held": [], "calls": []}))
         self.home = t / "home"
@@ -71,13 +72,38 @@ class Ingest(unittest.TestCase):
         for env, stuck, why in (({"SSH_DOWN": "1"}, False, "ssh"), ({"NO_NET": "1"}, False, "no network access"), ({}, True, "still holds a connection")):
             self.fake.write_text(json.dumps({"agents": [{"id": "agent-h", "name": "h", "parentId": "agent-me"}], "held": ["conn-dam"], "stuck": stuck, "calls": []}))
             out = self.run_it("--helper", "h", **env)
-            self.assertEqual(out.returncode, 2); self.assertIn(why, out.stderr)
+            self.assertEqual(out.returncode, 2); self.assertIn(why, out.stderr); self.assertNotIn("PAGE TEXT", out.stderr)
             self.assertTrue((self.root / "inbox/a.json").exists()); self.assertEqual(self.items(), {})
         self.assertFalse((self.root / "inbox/d.json").exists())  # an event without a page needs no helper
 
-    def test_broken_config_never_parses_here(self):
-        (self.root / "ingest.json").write_text("{helper")
+    def test_one_bad_page_does_not_block_the_others(self):
+        (self.root / "ingest.json").write_text('{"helper": "helper"}')
         self.event("a", html=PAGE)
+        for env in ({"CRASH": "255"}, {"ANSWER": "{}"}, {"ANSWER": '{"content": {"markdown": 1}}'}):  # each counts as one try, none eats the capture
+            self.assertTrue((self.root / "inbox/a.json").exists()); self.assertEqual(self.items(), {})
+            out = self.run_it("--summary", **env)
+            self.assertEqual((out.returncode, json.loads(out.stdout)["errors"]), (0, 1), out.stderr)
+            self.assertNotIn("PAGE TEXT", out.stdout + out.stderr)
+        [item] = self.items().values()
+        self.assertEqual((item["status"], item["attempts"]), ("failed", 3))
+        self.assertTrue((self.root / "inbox/failed/a.json").exists())
+        self.assertEqual(json.loads((self.root / "ingest-tries.json").read_text()), {})
+
+    def test_half_an_emoji_and_a_damaged_item(self):
+        (self.root / "items/bad").mkdir(parents=True); (self.root / "items/bad/item.json").write_text("")
+        self.event("a", title="half \ud83d title " + " " * 200000 + "x", html=PAGE.replace("Paragraph 3", "Half \ud83d and"))
+        self.event("b", html="<p>short</p>", url="https://e.invalid/\ud83d")
+        self.event("c", title="half \ud83d", text="word " * 100, url="http://127.0.0.1:9/c")
+        out = self.run_it("--summary")
+        self.assertEqual(json.loads(out.stdout), {"extracted": 2, "failed": 0, "errors": 0, "recovered": 0, "waiting": 1}, out.stderr)
+        self.assertEqual({json.loads(p.read_text())["status"] for p in self.root.glob("items/2*/item.json")}, {"extracted"})
+
+    def test_broken_config_never_parses_here(self):
+        self.event("a", html=PAGE)
+        self.assertEqual(self.run_it("--helper", "").returncode, 2)
+        for bad in ('{"helper": ""}', '{"helpr": "h"}'):
+            (self.root / "ingest.json").write_text(bad); self.assertEqual(self.run_it().returncode, 2)
+        (self.root / "ingest.json").write_text("{helper")
         self.assertEqual(self.run_it().returncode, 2)
         self.assertEqual(self.items(), {})
 
@@ -91,6 +117,7 @@ c = i.clean_content(raw)
 assert set(c) == {"markdown", "title", "pages", "links", "words", "extractedBy", "extractedAt"}, sorted(c)
 assert c["markdown"] == "ok text\\n" and c["title"].startswith("a b x") and len(c["title"]) == 300 and c["words"] == 0 and c["links"] == ["https://a"], c
 for bad in (None, [], {}, {"markdown": 1, "extractedBy": "capture"}, {"markdown": "x", "extractedBy": "me"}): assert i.clean_content(bad) is None
+assert i.absolute("https://a/b", "//c/x.png") == "https://c/x.png"
 print("fine")'''
         deps = ["--with", "readability-lxml", "--with", "lxml_html_clean", "--with", "markdownify", "--with", "trafilatura"]
         out = subprocess.run(["uv", "run", "--quiet", "--no-project", *deps, "python", "-c", code, str(SKILL)], capture_output=True, text=True)

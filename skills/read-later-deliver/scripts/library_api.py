@@ -11,7 +11,8 @@ put this folder on sys.path, import library_api, and pass what comes after its p
                                        and "template": the hash of the page a render would publish now
     GET    /search?q=words             {"items": ["<folder>", …]}: articles in items/ and done/ whose text holds the words as typed
     GET    /items/<folder>/content     {"item", "markdown"}: the article text the page shows (render.py's article_text)
-    PUT    /items/<folder>/highlights  body: the page's highlights.json; replaces the file
+    PUT    /items/<folder>/highlights  body: the page's highlights.json; replaces the file. With "base", the updatedAt the page
+                                       last saw (null for none), a file changed since then gives 409 with the current highlights
     PATCH  /items/<folder>             body: {"status": "done" | "archived" | "unread"}; unread puts a finished item back in items/
     DELETE /items/<folder>             removes the folder from items/, done/ or archive/ for good
 
@@ -42,9 +43,9 @@ def now() -> str:
 
 
 class Fail(Exception):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, **more):
         super().__init__(message)
-        self.status = status
+        self.status, self.more = status, more
 
 
 # ---------- state ----------
@@ -64,12 +65,20 @@ class State:
 
     def write_json(self, path: Path, doc: dict) -> None:
         tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")  # a reader never sees half a file
-        tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+        tmp.write_bytes((json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8", "replace"))  # half an emoji becomes "?", not an error
         os.replace(tmp, path)
 
     def feedback(self, item: str, action: str, reason: str) -> None:
         with (self.root / "feedback.jsonl").open("a") as f:
             f.write(json.dumps({"item": item, "action": action, "reason": reason, "at": now()}) + "\n")
+
+    @staticmethod
+    def highlights_at(path: Path) -> str | None:
+        try:
+            doc = json.loads((path / "highlights.json").read_text())
+            return doc.get("updatedAt") if isinstance(doc, dict) else None
+        except (OSError, ValueError):
+            return None
 
     @staticmethod
     def highlights_of(path: Path) -> list:
@@ -101,15 +110,17 @@ class State:
         for pool in ("items", "done"):
             for p in sorted((self.root / pool).glob("*/content.md")):
                 try:
-                    if words in " ".join(p.read_text(errors="replace").lower().split()):
+                    if words in " ".join(article_text(p.parent).lower().split()):
                         hits.append(p.parent.name)
-                except OSError:
+                except (OSError, ValueError):
                     continue
         return {"items": hits}
 
     def put_highlights(self, name: str, body: dict) -> dict:
         path = self.folder(name, POOLS)
         doc = clean_highlights(name, body)
+        if "base" in body and body["base"] != (at := self.highlights_at(path)):
+            raise Fail(409, "the highlights changed on another page", highlights=self.highlights_of(path), highlightsAt=at)
         before = len(self.highlights_of(path))
         self.write_json(path / "highlights.json", doc)
         if len(doc["highlights"]) != before:  # the page saves on every edit; log only when the count moves
@@ -221,4 +232,4 @@ def handle(root: Path, method: str, path: str, body: object = None) -> tuple[int
             raise Fail(405, f"{method} not allowed on {path}")
         raise Fail(404, f"no route {path}")
     except Fail as err:
-        return err.status, {"error": str(err)}
+        return err.status, {"error": str(err), **err.more}

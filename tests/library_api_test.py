@@ -65,6 +65,23 @@ class Api(unittest.TestCase):
         for bad in ({}, {"highlights": [{"id": 1, "exact": "x"}]}, {"item": "b", "highlights": []}, None):
             self.assertEqual(self.call("PUT", "/items/a/highlights", bad)[0], 400)
 
+    def test_highlights_from_two_pages(self):
+        h = lambda i: {"id": i, "exact": "body"}
+        put = lambda base, *ids: self.call("PUT", "/items/a/highlights", {"highlights": [h(i) for i in ids], "base": base})
+        at = put(None, "h1")[1]["updatedAt"]
+        self.assertEqual(self.call("GET", "/library")[1]["items"][0]["highlightsAt"], at)
+        code, doc = put(None, "h2")
+        self.assertEqual((code, [x["id"] for x in doc["highlights"]], doc["highlightsAt"]), (409, ["h1"], at))
+        self.assertEqual(put(at, "h1", "h2")[0], 200)
+
+    def test_half_an_emoji(self):
+        self.assertEqual(self.call("PUT", "/items/a/highlights", {"highlights": [{"id": "h", "exact": "x", "prefix": "\udc00"}]})[0], 200)
+        self.assertEqual([p.name for p in (self.root / "items/a").glob(".*")], [])
+
+    def test_reopened_after_the_queue(self):
+        self.call("PATCH", "/items/c", {"status": "unread"})  # in done/, not in queue.json
+        self.assertEqual({i["id"]: i["bucket"] for i in self.call("GET", "/library")[1]["items"]}["c"], "later")
+
     def test_delete(self):
         self.assertEqual(self.call("DELETE", "/items/z")[0], 200)
         self.assertFalse((self.root / "archive/z").exists())
