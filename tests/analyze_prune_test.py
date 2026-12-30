@@ -17,7 +17,7 @@ elif a[0] == "run":
     p = root / "items/a/item.json"
     if os.environ.get("MEANWHILE"): p.write_text(json.dumps({**json.loads(p.read_text()), **json.loads(os.environ["MEANWHILE"])}))
     s = {"score": 5, "reason": "r"}
-    print(json.dumps({"status": "done", "sessionId": "s", "text": "PAGE ANSWER" if "# QUESTION" in prompt else json.dumps({"tldr": "t", "keyClaims": ["k"], "contentType": "article", "category": "news", "topics": ["llm", "brand-new"], "hardWon": s, "grounded": s})}))
+    print(json.dumps({"status": "done", "sessionId": "s", "text": "PAGE ANSWER" if "# QUESTION" in prompt else json.dumps({"tldr": "t \\ud83d", "keyClaims": ["k"], "contentType": "article", "category": "news", "topics": ["llm", "a-very-long-label-he-made", "brand-new"], "hardWon": s, "grounded": s})}))
 '''
 
 
@@ -28,7 +28,7 @@ class Scripts(unittest.TestCase):
         for n in ("a", "bad"): (self.root / "items" / n).mkdir(parents=True); (self.root / "items" / n / "content.md").write_text("body text")
         (self.root / "items/bad/item.json").write_text("")
         self.put({"url": "https://e.com", "title": "PAGE TITLE", "status": "extracted", "extractedAt": "1"})
-        (self.root / "topics.md").write_text("# Categories\n\n- news\n- llm\n\n# Topics\n\n- llm: 9\n- ai: 3\n- foo\n")
+        (self.root / "topics.md").write_text("# Categories\n\n- news\n- llm\n\n# Topics\n\n- llm: 9\n- ai: 3\n- foo\n- a-very-long-label-he-made\n")
 
     def tearDown(self): self.tmp.cleanup()
     def put(self, item): (self.root / "items/a/item.json").write_text(json.dumps(item))
@@ -61,6 +61,12 @@ class Scripts(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout)["failed"], 1); self.assertNotIn("PAGE", out.stdout + out.stderr)
         out = self.analyze("--summary", "--dry-run"); self.assertNotIn("PAGE", out.stdout + out.stderr)
 
+    def test_half_an_emoji_breaks_nothing(self):
+        self.analyze(); self.assertEqual(self.item()["analysis"]["tldr"], "t \ufffd")
+        doc = self.item(); doc["analysis"]["tldr"] = "\ud83d"; self.put(doc)
+        out = subprocess.run([sys.executable, str(SKILLS / "read-later-rank/scripts/rank.py"), "--summary", str(self.root)], capture_output=True, text=True)
+        self.assertEqual((json.loads(out.stdout)["unreadable"], json.loads(out.stdout)["topics"], out.stderr), (1, ["llm", "brand-new"], "")); self.assertTrue(json.loads((self.root / "queue.json").read_text())["buckets"])
+
     def test_ask(self):
         out = self.analyze("--ask", "-", "--item", "a", stdin="why $(id)?\n")
         self.assertEqual(json.loads(out.stdout), {"item": "a", "untrusted": True, "truncated": False, "answer": "PAGE ANSWER"})
@@ -74,7 +80,7 @@ class Scripts(unittest.TestCase):
         self.assertEqual(json.loads(self.prune("--summary", "--dry-run", "--merge", "ai=llm").stdout)["relabeled"], 1); self.assertEqual((self.root / "topics.md").read_text(), before)
         self.assertEqual(json.loads(self.prune("--summary", "--merge", "ai=llm", "--drop", "foo").stdout), {"done": 0, "archive": 0, "remaining": 2, "relabeled": 1, "dryRun": False})
         self.assertEqual(self.item()["analysis"]["topics"], ["llm"])
-        self.assertEqual((self.root / "topics.md").read_text(), "# Categories\n\n- news\n- llm\n\n# Topics\n\n- llm: 9\n")
+        self.assertEqual((self.root / "topics.md").read_text(), "# Categories\n\n- news\n- llm\n\n# Topics\n\n- llm: 9\n- a-very-long-label-he-made\n")
         for bad in (["--merge", "llm"], ["--merge", "llm=nope"], ["--merge", "llm=llm"], ["--drop", "news"]): self.assertEqual(self.prune(*bad).returncode, 2)
 
 

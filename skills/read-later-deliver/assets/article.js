@@ -45,12 +45,12 @@ const ReadLater = (() => {
     return { label: s.slice(at + 1, mid), url: s.slice(mid + 2, end).trim().split(/\s/)[0], end: end + 1 };
   }
 
-  // Where the emphasis opened before `from` closes. A single star skips over **bold** inside it.
+  // Where the emphasis opened before `from` closes. A single star skips over **bold** inside it; at *** the inner one closes first.
   function star(s, from, two){
-    if (two) return s.indexOf('**', from);
+    if (two){ let end = s.indexOf('**', from); while (end > from && s[end + 2] === '*') end++; return end; }
     for (let i = from; i < s.length && budget > 0; i++, budget--){
       if (s[i] !== '*') continue;
-      if (s[i + 1] !== '*') return i;
+      if (s[i + 1] !== '*' || (s[i + 2] === '*' && i > from && !/\s/.test(s[i - 1]))) return i;
       const end = s.indexOf('**', i + 2); if (end === -1) return -1;
       i = end + 1;
     }
@@ -79,7 +79,8 @@ const ReadLater = (() => {
       }
       if (c === '*'){
         if (s.startsWith('***', i) && (m = s.indexOf('***', i + 3)) > i + 3){ put(el('b', [el('i', inline(s.slice(i + 3, m), depth + 1, inLink))])); i = m + 3; continue; }
-        const two = s[i + 1] === '*', from = i + (two ? 2 : 1), end = star(s, from, two);
+        let two = s[i + 1] === '*', from = i + (two ? 2 : 1), end = -1;
+        if (s.startsWith('***', i) && (m = star(s, i + 1, false)) > i + 1){ two = false; from = i + 1; end = m; } else end = star(s, from, two);
         if (end > from){ put(el(two ? 'b' : 'i', inline(s.slice(from, end), depth + 1, inLink))); i = end + (two ? 2 : 1); continue; }
         if (two){ text += '**'; i += 2; continue; }
       }
@@ -138,7 +139,10 @@ const ReadLater = (() => {
   function offsetOf(root, node, offset){ const r = document.createRange(); r.selectNodeContents(root); r.setEnd(node, offset); return r.toString().length; }
   function fromSelection(root){
     const sel = window.getSelection(); if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
-    const r = sel.getRangeAt(0); if (!root.contains(r.startContainer) || !root.contains(r.endContainer)) return null;
+    const r = sel.getRangeAt(0).cloneRange(); if (!r.intersectsNode(root)) return null;
+    const all = document.createRange(); all.selectNodeContents(root);  // take only what is in the article: a drag often ends beside it
+    if (r.compareBoundaryPoints(Range.START_TO_START, all) < 0) r.setStart(root, 0);
+    if (r.compareBoundaryPoints(Range.END_TO_END, all) > 0) r.setEnd(root, root.childNodes.length);
     const exact = r.toString(); if (!exact.trim()) return null;
     const start = offsetOf(root, r.startContainer, r.startOffset), end = start + exact.length, text = root.textContent;
     const whole = s => s.replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '');  // the cut can halve an emoji, and half of one cannot be saved

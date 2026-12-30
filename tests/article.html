@@ -25,7 +25,7 @@ const same = [
   ['[w](https://en.wikipedia.org/wiki/A_(b))', '<p><a href="https://en.wikipedia.org/wiki/A_(b)" target="_blank" rel="noopener noreferrer">w</a></p>'],
   ['[t](https://e.com/ "Title")', '<p><a href="https://e.com/" target="_blank" rel="noopener noreferrer">t</a></p>'],
   ['[![alt](https://e.com/i.png)](https://e.com/)', '<p><a href="https://e.com/" target="_blank" rel="noopener noreferrer"><img alt="alt" loading="lazy" referrerpolicy="no-referrer" src="https://e.com/i.png"></a></p>'],
-  ['a [note] b [x](/rel) c', '<p>a [note] b x c</p>'], ['2 ** 3', '<p>2 ** 3</p>'], ['***x*** **y** *a **b** c*', '<p><b><i>x</i></b> <b>y</b> <i>a <b>b</b> c</i></p>'], ['snake_case * x', '<p>snake_case * x</p>'], ['', ''],
+  ['a [note] b [x](/rel) c', '<p>a [note] b x c</p>'], ['2 ** 3', '<p>2 ** 3</p>'], ['***x*** **y** *a **b** c*', '<p><b><i>x</i></b> <b>y</b> <i>a <b>b</b> c</i></p>'], ['**bold *it***', '<p><b>bold <i>it</i></b></p>'], ['***it** x*', '<p><i><b>it</b> x</i></p>'], ['***it* x**', '<p><b><i>it</i> x</b></p>'], ['*a **b***', '<p><i>a <b>b</b></i></p>'], ['*Thanks!***[Y](https://y/)***', '<p><i>Thanks!</i><b><a href="https://y/" target="_blank" rel="noopener noreferrer">Y</a>*</b></p>'], ['snake_case * x', '<p>snake_case * x</p>'], ['', ''],
   ['|a|b|\n|---|---|\n|1|2|', '<div class="tbl"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>'],
 ];
 (async () => {
@@ -52,6 +52,7 @@ const same = [
   if (ReadLater.locate(e.textContent, { exact: 'ends. \u{1F600}\nSecond' }) !== 0) fail('a quote across two paragraphs is lost');
   const r = document.createRange(); r.setStart(n[1], n[1].data.indexOf('QUOTE')); r.setEnd(n[1], n[1].data.length); getSelection().removeAllRanges(); getSelection().addRange(r);
   const sel = ReadLater.fromSelection(e); if (!sel || !sel.prefix.isWellFormed() || sel.exact !== 'QUOTE') fail('half an emoji in the prefix'); e.remove();
+  { const x = html('First.\n\nLast words'), after = document.createElement('p'); after.textContent = 'below'; document.body.append(x, after); const q = document.createRange(); q.setStart(x.querySelectorAll('p')[1].firstChild, 5); q.setEnd(after.firstChild, 3); getSelection().removeAllRanges(); getSelection().addRange(q); if (ReadLater.fromSelection(x)?.exact !== 'words') fail('a drag that ends below the article'); q.selectNodeContents(after); getSelection().removeAllRanges(); getSelection().addRange(q); if (ReadLater.fromSelection(x)) fail('a selection outside'); x.remove(); after.remove(); }
   ReadLater.unwrap(d.querySelectorAll('mark')); if (d.querySelector('mark')) fail('unwrap');
   await new Promise(r => setTimeout(r, 3000));
   if (window.PWNED !== undefined) fail('an article ran code');

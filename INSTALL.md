@@ -56,8 +56,8 @@ If you are the agent reading this, do these in order and report at the end. Do n
 
 read-later can live on an agent with mail, chat or code access, but then nothing from the web may reach that agent's own model or shell. Two things change:
 
-- Make the fetch helper and name it: `{"helper": "<agent>-library-fetcher"}` in `~/work/read-later/ingest.json`, and a free name for the analysis helper, `{"helper": "<agent>-library-analyst", "connection": "<name>"}`, in `analyze.json`. The first ingest makes the fetch helper and stops with the owner's one command (`dam network apply-preset <helper id> --preset all --yes`); run it, then ingest again.
-- Run ingest, analyze, rank and prune with `--summary` in the schedule tasks, so the agent sees counts and topic labels only.
+- Make the fetch helper and name it: `{"helper": "<agent>-library-fetcher"}` in `~/work/read-later/ingest.json`, and a free name for the analysis helper, `{"helper": "<agent>-library-analyst", "connection": "<name>"}`, in `analyze.json`. The first ingest, also with an empty inbox, makes the fetch helper and stops with the owner's one command (`dam network apply-preset <helper id> --preset all --yes`); run it, then ingest again.
+- In the schedule tasks, run ingest with `--helper <agent>-library-fetcher --summary` (the flag, so that a lost `ingest.json` can never mean "parse here"), and analyze, rank and prune with `--summary`, so the agent sees counts and short topic labels only.
 
 If that agent has an interactive artifact of its own, serve the library from it (`read-later-deliver`, Server) instead of running `server.py`: DAM relays only one port.
 

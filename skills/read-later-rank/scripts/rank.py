@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import date, datetime, timezone
@@ -123,6 +124,9 @@ def same_page(url: str) -> str:
     return urlunsplit(("", host, path, urlencode(query), "")).lstrip("/")
 
 
+SHORT_LABEL = re.compile(r"[a-z0-9]+(-[a-z0-9]+){0,3}")  # what --summary may print: no room for a sentence
+
+
 def attention(folder: str, item: dict) -> dict | None:
     """Why the reader should look at this item themselves, or None. Rendered at the top of the library page."""
     if item.get("status") in ("archived", "done"):
@@ -132,6 +136,8 @@ def attention(folder: str, item: dict) -> dict | None:
         attempts = item.get("attempts", 1)
         return {**base, "kind": "fetch", "reason": item.get("failure") or "could not extract the article", "attempts": attempts,
                 "final": attempts >= RETRY_MAX, "at": item.get("failedAt") or item.get("extractedAt")}
+    if isinstance(item.get("captureFailed"), dict):
+        return {**base, "kind": "fetch", "reason": item["captureFailed"].get("message") or "could not read the new capture", "final": True, "at": item["captureFailed"].get("at")}
     if not item.get("analysis") and isinstance(item.get("analysisError"), dict):
         return {**base, "kind": "analysis", "reason": item["analysisError"].get("message") or "analysis failed", "at": item["analysisError"].get("at")}
     return None
@@ -196,12 +202,14 @@ def main(argv: list[str]) -> int:
 
     weights = load_weights(root / "topics.md")
     today = datetime.now(timezone.utc).date()
-    ranked, skipped, needs, have = [], 0, [], set()
+    ranked, skipped, unreadable, needs, have = [], 0, 0, [], set()
     for p in sorted((root / "items").glob("*/item.json")):
         try:
             item = json.loads(p.read_text())
         except (OSError, ValueError):
-            print(f"skip unreadable items/{p.parent.name}/item.json", file=sys.stderr)
+            unreadable += 1
+            if not args.summary:  # the folder name is made from a title
+                print(f"skip unreadable items/{p.parent.name}/item.json", file=sys.stderr)
             continue
         if item.get("status") != "failed":
             have.add(same_page(item.get("url")))  # the reader has the page itself; nothing to look at
@@ -234,9 +242,11 @@ def main(argv: list[str]) -> int:
     queue = {"generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"), "weights": WEIGHTS, "topics": topic_index,
              "buckets": {k: [{kk: vv for kk, vv in e.items() if kk != "analysis"} | {"tldr": e["analysis"]["tldr"], "category": e["analysis"]["category"], "topics": e["analysis"]["topics"]} for e in v] for k, v in buckets.items()},
              "attention": needs}
-    (root / "queue.json").write_text(json.dumps(queue, indent=2, ensure_ascii=False) + "\n")
+    tmp = root / ".queue.json.tmp"  # whole or not at all; half an emoji, which UTF-8 cannot hold, becomes "?"
+    tmp.write_bytes((json.dumps(queue, indent=2, ensure_ascii=False) + "\n").encode("utf-8", "replace"))
+    os.replace(tmp, root / "queue.json")
     if args.summary:
-        print(json.dumps({**{k: len(v) for k, v in buckets.items()}, "skipped": skipped, "attention": len(needs), "topics": [t["label"] for t in topic_index[:10]]}))
+        print(json.dumps({**{k: len(v) for k, v in buckets.items()}, "skipped": skipped, "unreadable": unreadable, "attention": len(needs), "topics": [t["label"] for t in topic_index if SHORT_LABEL.fullmatch(t["label"])][:10]}))
         return 0
     print(json.dumps(queue, indent=2, ensure_ascii=False) if args.json else render_md(buckets, today, needs))
     print(f"ranked {len(ranked)} item(s), skipped {skipped} (unanalyzed or outdated analysis, done, archived or stale news), "

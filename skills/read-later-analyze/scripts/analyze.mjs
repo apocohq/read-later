@@ -50,6 +50,7 @@ const ANALYSIS_VERSION = "7";
 // Version 7 put the page's title and author inside the untrusted block and capped the lengths: old results stay right.
 const REDO_KINDS = [];
 const MAX_CONSECUTIVE_FAILURES = 3; // then the model connection is treated as down and the run stops
+const MAX_INVALID = 3; // runs in which an article got no usable answer; then it waits for --force
 const TOPIC_FORM = "^[a-z0-9]+(-[a-z0-9]+){0,3}$"; // four words at most: a label is read by agents, so it must not have room for a sentence
 
 // ---------- args ----------
@@ -106,8 +107,9 @@ function loadVocabulary(stateDir) {
   };
   const categories = section("Categories");
   const topics = section("Topics");
+  const fits = new Set(topics); // labels already in use stay valid, whatever their length
   if (!categories.length) fail(`${path} has no "# Categories" list`, 3);
-  return { path, text, categories, topics };
+  return { path, text, categories, topics, fits };
 }
 
 function appendTopics(vocab, fresh) {
@@ -130,6 +132,8 @@ function loadPrompt(stateDir, name) {
 function schemaFor(vocab) {
   const str = (maxLength) => ({ type: "string", minLength: 1, maxLength });
   const scored = { type: "object", additionalProperties: false, required: ["score", "reason"], properties: { score: { type: "integer", minimum: 0, maximum: 10 }, reason: str(800) } };
+  const topic = { type: "string", pattern: TOPIC_FORM, minLength: 2, maxLength: 40 };
+  Object.defineProperty(topic, "known", { value: vocab.fits }); // not enumerable: the prompt lists the vocabulary already
   return {
     type: "object",
     additionalProperties: false,
@@ -139,7 +143,7 @@ function schemaFor(vocab) {
       keyClaims: { type: "array", items: str(800), minItems: 1, maxItems: 3 },
       contentType: { type: "string", enum: ["article", "paper", "announcement", "news", "tutorial", "opinion", "reference", "thread", "transcript", "video", "podcast", "not-an-article"] },
       category: { type: "string", enum: vocab.categories },
-      topics: { type: "array", items: { type: "string", pattern: TOPIC_FORM, minLength: 2, maxLength: 40 }, minItems: 1, maxItems: 5 },
+      topics: { type: "array", items: topic, minItems: 1, maxItems: 5 },
       hardWon: scored,
       grounded: scored,
     },
@@ -154,7 +158,8 @@ function listItems(stateDir, force) {
     .filter(({ dir }) => existsSync(join(dir, "item.json")) && existsSync(join(dir, "content.md")))
     .flatMap((it) => { try { return [{ ...it, item: readJson(join(it.dir, "item.json")) }]; } catch { log(`skip unreadable items/${it.folder}/item.json`); return []; } })
     .filter(({ item }) => item.status !== "archived" && (force || !item.analysis || (item.analysis.version !== ANALYSIS_VERSION && REDO_KINDS.includes(item.kind ?? "article"))))
-    .sort((a, b) => a.folder.localeCompare(b.folder));
+    .filter(({ item }) => force || !((item.analysisError?.tries ?? 0) >= MAX_INVALID))
+    .sort((a, b) => !!a.item.analysisError - !!b.item.analysisError || a.folder.localeCompare(b.folder)); // what failed before goes last
 }
 
 // Changes one item.json. It reads the file again first: the reader can finish, archive or delete an item while a session runs.
@@ -226,7 +231,7 @@ function violations(schema, v, at = "result") {
     v.forEach((x, i) => out.push(...violations(schema.items, x, `${at}[${i}]`)));
   } else if (type === "integer") {
     if (v < schema.minimum || v > schema.maximum) out.push(`${at} must be from ${schema.minimum} to ${schema.maximum}, got ${v}`);
-  } else {
+  } else if (!schema.known?.has(v)) {
     if (schema.enum && !schema.enum.includes(v)) out.push(`${at} must be one of: ${schema.enum.join(", ")}`);
     if (v.trim().length < (schema.minLength ?? 0) || v.length > (schema.maxLength ?? Infinity)) out.push(`${at} has a length out of bounds`);
     if (schema.pattern && !new RegExp(schema.pattern).test(v)) out.push(`${at} must match ${schema.pattern}`);
@@ -236,8 +241,8 @@ function violations(schema, v, at = "result") {
 
 function parseResult(text, schema) {
   const body = text.trim().replace(/^```(?:json)?\s*\n([\s\S]*)\n```$/, "$1");
-  let value;
-  try { value = JSON.parse(body); } catch (e) { return { errors: [`the answer is not one JSON object: ${e.message}`] }; }
+  let value; // toWellFormed: half an emoji in the file would break whoever reads it
+  try { value = JSON.parse(body, (_, v) => (typeof v === "string" ? v.toWellFormed() : v)); } catch (e) { return { errors: [`the answer is not one JSON object: ${e.message}`] }; }
   const errors = violations(schema, value);
   return errors.length ? { errors } : { value };
 }
@@ -325,7 +330,7 @@ async function judge(helper, prompt, schema, minutes) {
     const again = await ask(helper, `Your answer does not fit the schema:\n- ${result.errors.slice(0, 10).join("\n- ")}\nAnswer again with the whole corrected JSON object and nothing else.`, minutes, first.sessionId);
     result = parseResult(again.text ?? "", schema);
   }
-  if (result.errors) throw new Error(`invalid result after a retry: ${result.errors.slice(0, 3).join("; ")}`);
+  if (result.errors) throw Object.assign(new Error(`invalid result after a retry: ${result.errors.slice(0, 3).join("; ")}`), { invalid: true });
   return result.value;
 }
 
@@ -349,7 +354,7 @@ async function askAbout(opts) {
   // The CLI's own words about a failed run can hold the helper's, so they are not repeated here.
   const answer = await ask(helper, prompt, opts.ttlMinutes).catch(() => fail("the helper gave no answer", 1));
   if (!answer.text?.trim()) fail("the helper gave no answer", 1);
-  console.log(JSON.stringify({ item: opts.item, untrusted: true, truncated, answer: answer.text.trim().slice(0, 6000) }));
+  console.log(JSON.stringify({ item: opts.item, untrusted: true, truncated, answer: answer.text.trim().slice(0, 6000).toWellFormed() }));
 }
 
 // ---------- run ----------
@@ -404,8 +409,9 @@ async function main() {
         print(opts.json ? JSON.stringify(line) : `analyzed  ${result.category.padEnd(22)} hardWon ${String(result.hardWon.score).padStart(2)}  grounded ${String(result.grounded.score).padStart(2)}  items/${it.folder}`);
       } catch (e) {
         failed++;
-        if (++streak >= MAX_CONSECUTIVE_FAILURES && !ok) tripped = true;  // nothing has worked: the connection is down, stop asking
-        update(it, (item) => { item.analysisError = { at: now(), message: String(e.message ?? e) }; });
+        if (e.invalid) streak = 0; // the connection works, the answer was no good
+        else if (++streak >= MAX_CONSECUTIVE_FAILURES && !ok) tripped = true;  // nothing has worked: the connection is down, stop asking
+        update(it, (item) => { item.analysisError = { at: now(), message: String(e.message ?? e), tries: (item.analysisError?.tries ?? 0) + (e.invalid ? 1 : 0) }; });
         print(opts.json ? JSON.stringify({ item: `items/${it.folder}`, status: "analysis-failed", error: String(e.message ?? e) }) : `failed    items/${it.folder}  ${e.message ?? e}`);
       }
     }

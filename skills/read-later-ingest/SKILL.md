@@ -30,7 +30,7 @@ UV_CACHE_DIR=~/work/.cache/uv uv run scripts/ingest.py ~/work/read-later
 - The script is idempotent. Run it as often as you like; an empty inbox is a no-op.
 - stdout: one line per item (`extracted` / `failed` / with `--json`, one object each). stderr: one line per dropped, merged or archived event, then a summary. Every inbox file is accounted for in one of the two.
 - Exit code 0 even when some items fail; failures are recorded on the item. 1 is an unexpected error, 2 a bad argument or a helper that cannot be used, 3 a wrong state dir.
-- A page that breaks the extraction (a crash, a timeout) stays in `inbox/` for the next run. After three runs it becomes a `failed` item, and its event moves to `inbox/failed/`.
+- A page that breaks the extraction (a crash, a timeout) stays in `inbox/` for the next run. After three runs it becomes a `failed` item, and its event moves to `inbox/failed/`. A page without enough text whose event carried HTML goes there too: the browser's copy cannot be fetched again.
 
 ## On an agent that holds other access: a fetch helper
 

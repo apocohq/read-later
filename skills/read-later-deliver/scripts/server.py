@@ -57,7 +57,7 @@ def make_handler(root: Path):
             log(f"{self.command} {self.path} {args[1] if len(args) > 1 else ''}")
 
         def reply(self, status: int, doc: dict) -> None:
-            data = json.dumps(doc, ensure_ascii=False).encode()
+            data = json.dumps(doc, ensure_ascii=False).encode("utf-8", "replace")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
