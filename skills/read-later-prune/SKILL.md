@@ -1,18 +1,18 @@
 ---
 name: read-later-prune
-description: Weekly housekeeping for read-later. Moves finished items to done/ and dropped or stale items to archive/, then tidies the topic vocabulary in topics.md (weights for new labels, merges of near-duplicates). Use when asked to prune, clean up or tidy read-later, or on the weekly schedule.
+description: Weekly housekeeping for read-later. Moves finished items to done/ and dropped items to archive/, then tidies the topic vocabulary in topics.md (weights for new labels, merges of near-duplicates). Use when asked to prune, clean up or tidy read-later, or on the weekly schedule.
 compatibility: Python 3.11+, standard library only.
 metadata:
-  version: "0.1"
+  version: "0.2"
 ---
 
 # Read Later · Prune
 
-Keeps the live pool small and the vocabulary clean. Two parts: a script that moves folders by rule, and a short judgment pass over `topics.md` that only you can do.
+Keeps finished and dropped items out of the live pool, and the vocabulary clean. Two parts: a script that moves folders by rule, and a short judgment pass over `topics.md` that only you can do.
 
 ## Available scripts
 
-- **`scripts/prune.py`** — moves item folders out of `items/`. `--dry-run` to preview, `--max-age-days` to change the staleness rule (default 90).
+- **`scripts/prune.py`** — moves item folders out of `items/`. `--dry-run` to preview.
 
 ## Run
 
@@ -22,7 +22,7 @@ From this skill's directory:
 python3 scripts/prune.py ~/work/read-later
 ```
 
-Rules, in order: status `done` → `done/`; status `archived` (the reader un-bookmarked it) → `archive/`; `contentType` `not-an-article` → `archive/`; unread for more than 90 days (from the first capture, or from `reopenedAt` when the reader put it back) and not must-read → `archive/`. Prune deletes nothing; each move is logged to `feedback.jsonl`. Only a `delete` event through `read-later-ingest` removes a folder. `rank` reads only `items/`, so anything moved leaves the queue.
+Rules, in order: status `done` → `done/`; status `archived` (the reader un-bookmarked it) → `archive/`; `contentType` `not-an-article` → `archive/`. Unread items stay, however old: the reader wants to see everything they saved, and `rank` puts weak items last. Prune deletes nothing; each move is logged to `feedback.jsonl`. Only a `delete` event through `read-later-ingest` removes a folder. `rank` reads only `items/`, so anything moved leaves the queue.
 
 ## Then tidy the vocabulary
 
