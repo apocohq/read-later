@@ -7,9 +7,9 @@ Prune the read-later pool: move finished and dropped items out of items/.
 Folders under STATE_DIR:
     items/     the live pool; rank reads only this
     done/      items the reader finished (status "done")
-    archive/   items dropped: un-bookmarked (status "archived"), or not-an-article
+    archive/   items dropped: un-bookmarked (status "archived")
 
-Unread items stay in the pool however old they are; rank puts the weak ones last.
+Unread items stay in the pool, however old and whatever they are; rank puts the weak ones last.
 
 Moves whole item folders; never deletes anything. Appends one line per move to
 feedback.jsonl. Exit codes: 0 ran, 2 bad arguments, 3 STATE_DIR not usable.
@@ -30,8 +30,6 @@ def verdict(item: dict) -> tuple[str, str] | None:
         return "done", "finished reading"
     if status == "archived":
         return "archive", "removed by the reader"
-    if (item.get("analysis") or {}).get("contentType") == "not-an-article":
-        return "archive", "not an article"
     return None
 
 

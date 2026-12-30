@@ -85,6 +85,7 @@ input[type=search]{border:1px solid var(--line);background:var(--paper);color:va
 .cover .topic{font-size:13px;letter-spacing:.01em;opacity:.78;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
 .cover .kicker .cat{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cover .kicker .pill{flex:none;background:#f2c14e;color:#222;border-radius:3px;padding:1px 6px;letter-spacing:.08em;font-weight:700}
+.cover .kicker .pill.soft{background:rgba(255,255,255,.88);font-size:10px;letter-spacing:.04em}
 .cover .marks{flex:none;display:flex;align-items:center;gap:7px}
 .cover .icon{width:17px;height:17px;display:block;fill:currentColor;opacity:.9;filter:drop-shadow(0 1px 1px rgba(0,0,0,.3))}
 .cover .badge{flex:none;font-size:16px;font-weight:700;letter-spacing:0;text-transform:none;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.22);border-radius:6px;padding:3px 8px;line-height:1.2}
@@ -279,7 +280,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
       <div class="cover${it.image ? ' has-art' : ''}" style="${colors(it.category)}">
         ${it.image ? `<img class="art" src="${esc(it.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
         <div class="head">
-          <div class="kicker"><span class="cat">${esc(it.category||'')}</span><span class="marks">${it.mustRead ? '<span class="pill">must</span>' : ''}${icon(it)}</span></div>
+          <div class="kicker"><span class="cat">${esc(it.category||'')}</span><span class="marks">${it.mustRead ? '<span class="pill">must</span>' : ''}${it.contentType==='not-an-article' ? '<span class="pill soft">not an article</span>' : ''}${icon(it)}</span></div>
           ${it.topTopic ? `<div class="topic">${esc(it.topTopic)}</div>` : ''}
           <div class="src serif">${esc(domain(it.url))}</div>
         </div>
@@ -563,7 +564,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
           <h2 id="r-title" class="serif">${esc(it.title||it.url)}</h2>
           <div class="meta">
             ${isRead(it) ? (day(it.doneAt) ? `<span>read ${day(it.doneAt)}</span>` : '') : `<span title="Overall score, 0-10"><b>${score10(it.priority)}</b></span>`}<span>${esc(domain(it.url))}</span>${it.author ? `<span>${esc(it.author)}</span>` : ''}${it.published ? `<span>${esc(it.published)}</span>` : ''}
-            <span>${it.kind ? esc(it.kind)+' · ' : ''}${esc(it.minutes)} min</span><span>${esc(it.category)}${it.contentType ? ' · '+esc(it.contentType) : ''}</span>
+            <span>${it.kind ? esc(it.kind)+' · ' : ''}${esc(it.minutes)} min</span><span>${esc(it.category)}${it.contentType ? ' · '+esc(it.contentType.replaceAll('-',' ')) : ''}</span>
             ${it.via && it.via.by ? `<span>shared by ${esc(it.via.by)}${it.via.ref ? ` <a href="${esc(it.via.ref)}" target="_blank" rel="noopener" title="Open the Slack message">↗</a>` : ''}</span>` : ''}
             <a href="${esc(it.url)}" target="_blank" rel="noopener">Open original ↗</a>
           </div>

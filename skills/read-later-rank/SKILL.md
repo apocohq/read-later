@@ -22,7 +22,7 @@ From this skill's directory:
 python3 scripts/rank.py ~/work/read-later
 ```
 
-Per item: `relevance` = mean of the two highest topic weights among its topics (unweighted topics count 5); `quality` = mean of hard-won and grounded; `priority` = half of each, minus 1 for anything over 18 minutes (4140 words at 230 words per minute, or a long video or episode), plus 3 for must-read. Minutes are play time for a video or audio item and reading time for an article. Excluded: archived, unanalyzed, `not-an-article`, and news or announcements that the reader last saved (or put back in the queue) more than 90 days ago; the publication date does not count. The top three are **Read today**, the next four **Read next**, the rest **Later**.
+Per item: `relevance` = mean of the two highest topic weights among its topics (unweighted topics count 5); `quality` = mean of hard-won and grounded; `priority` = half of each, minus 1 for anything over 18 minutes (4140 words at 230 words per minute, or a long video or episode), plus 3 for must-read. Minutes are play time for a video or audio item and reading time for an article. Excluded: archived, unanalyzed, and news or announcements that the reader last saved (or put back in the queue) more than 90 days ago; the publication date does not count. The top three are **Read today**, the next four **Read next**, the rest **Later**. A `not-an-article` item (a product page, a listing) is always **Later**, unless it is must-read.
 
 ## Before ranking: reweigh the topics
 
