@@ -10,11 +10,11 @@ It listens on 127.0.0.1:5555, the port DAM relays to (the Artifact API Port), an
 only inside STATE_DIR. DAM checks that the caller owns the artifact; this server checks every input.
 
     GET    /health                     {"app": "read-later", "version", "pid", "stateDir"}
-    GET    /items                      {"items": {"<folder>": {"status", "highlights"}}} for every folder in items/,
+    GET    /items                      {"items": {"<folder>": {"status", "highlights"}}} for every folder in items/ and done/,
                                        and "template": the hash of the template a render would use now
     GET    /items/<folder>/content     {"item", "markdown"}: the article text the page shows (render.py's article_text)
     PUT    /items/<folder>/highlights  body: the page's highlights.json; replaces the file
-    PATCH  /items/<folder>             body: {"status": "done" | "archived"}
+    PATCH  /items/<folder>             body: {"status": "done" | "archived" | "unread"}; unread puts a finished item back in items/
     DELETE /items/<folder>             removes the folder from items/, done/ or archive/ for good
 
 Each change appends one line to feedback.jsonl, like ingest does for the same change.
@@ -115,12 +115,14 @@ class State:
 
     def items(self) -> dict:
         out = {}
-        for p in sorted((self.root / "items").glob("*/item.json")):
-            try:
-                status = json.loads(p.read_text()).get("status")
-            except (OSError, ValueError):
-                continue
-            out[p.parent.name] = {"status": status, "highlights": self.highlights_of(p.parent)}
+        for pool in ("done", "items"):  # items/ last: it wins over a folder of the same name in done/
+            for p in sorted((self.root / pool).glob("*/item.json")):
+                try:
+                    item = json.loads(p.read_text())
+                except (OSError, ValueError):
+                    continue
+                out[p.parent.name] = {"status": item.get("status"), "highlights": self.highlights_of(p.parent),
+                                      **({"doneAt": item["doneAt"]} if item.get("doneAt") else {})}
         return {"items": out, "template": template_hash(self.root)}
 
     def put_highlights(self, name: str, body: dict) -> dict:
@@ -134,9 +136,11 @@ class State:
 
     def patch_item(self, name: str, body: dict) -> dict:
         status = body.get("status")
-        if status not in ("done", "archived"):
-            raise Fail(400, 'status must be "done" or "archived"')
-        path = self.folder(name)
+        if status not in ("done", "archived", "unread"):
+            raise Fail(400, 'status must be "done", "archived" or "unread"')
+        path = self.folder(name, ("items", "done"))
+        if status == "unread":
+            return self.reopen(name, path)
         item = json.loads((path / "item.json").read_text())
         # the same rules as ingest's done and remove events
         if status == "done" and item.get("status") == "archived":
@@ -147,8 +151,34 @@ class State:
                 item["doneAt"] = now()
             self.write_json(path / "item.json", item)
             self.feedback(name, "done" if status == "done" else "archive", "marked via page" if status == "done" else "removed via page")
-            log(f"{status:<9} items/{name}")
+            log(f"{status:<9} {path.parent.name}/{name}")
         return {"item": name, "status": status}
+
+    def reopen(self, name: str, path: Path) -> dict:
+        """Back to the queue: what ingest does when a finished page is captured again, and out of done/ if prune moved it there."""
+        item = json.loads((path / "item.json").read_text())
+        if item.get("status") == "archived":
+            raise Fail(409, "the item is archived")
+        if item.get("status") != "done":
+            return {"item": name, "status": item.get("status")}
+        if path.parent.name == "done":
+            for p in (self.root / "items").glob("*/item.json"):
+                try:
+                    if json.loads(p.read_text()).get("url") == item.get("url"):
+                        raise Fail(409, "this page is in the queue already")
+                except (OSError, ValueError):
+                    continue
+            target = self.root / "items" / name
+            if target.exists():
+                raise Fail(409, "this page is in the queue already")
+            path = path.rename(target)
+        item["status"] = "analyzed" if item.get("analysis") else "extracted"
+        item.pop("doneAt", None)
+        item["reopenedAt"] = now()
+        self.write_json(path / "item.json", item)
+        self.feedback(name, "reopen", "put back via page")
+        log(f"reopened  items/{name}")
+        return {"item": name, "status": item["status"]}
 
     def delete_item(self, name: str) -> dict:
         path = self.folder(name, POOLS)

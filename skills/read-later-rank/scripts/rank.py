@@ -15,7 +15,7 @@ Scoring, per item, all on a 0-10 scale:
                 - 1 if it takes over 18 minutes (4140 words at 230 wpm, or a long video or episode); the exact value, not the rounded minutes
                 + 3 if mustRead
     excluded: archived or done items, items without analysis, `not-an-article`,
-              news/announcements published more than 14 days ago.
+              news/announcements published more than 14 days ago (unless reopened).
 
 Buckets: the top 3 are "Read today", the next 4 "Read next", the rest "Later".
 Also lists what needs the reader's attention: items whose article could not be fetched
@@ -74,7 +74,7 @@ def score(item: dict, weights: dict[str, int], today: date) -> tuple[float, dict
         return None
     if not isinstance(a.get("hardWon"), dict) or not isinstance(a.get("grounded"), dict):
         return None  # analysis from an older version; read-later-analyze will redo it
-    if a.get("contentType") in ("news", "announcement"):
+    if a.get("contentType") in ("news", "announcement") and not item.get("reopenedAt"):  # the reader asked for a reopened one
         pub = parse_date(item.get("published"))
         if pub and (today - pub).days > NEWS_MAX_AGE_DAYS:
             return None

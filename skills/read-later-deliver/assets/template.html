@@ -62,6 +62,12 @@ input[type=search]{border:1px solid var(--line);background:var(--paper);color:va
 .grid.hidden{display:none}
 .empty{color:var(--ink3);font-style:italic;font-size:14px;padding:8px 0 22px}
 
+/* the Read shelf: closed until the reader opens it or searches */
+.shelf h2 button{all:unset;cursor:pointer;display:flex;gap:10px;align-items:baseline}
+.shelf h2 button:focus-visible{outline:2px solid var(--accent2);outline-offset:4px;border-radius:3px}
+.shelf h2 .chev{font-size:11px;transition:transform .15s}.shelf h2 [aria-expanded="true"] .chev{transform:rotate(180deg)}
+#s-read .tile:not(:hover) .cover{opacity:.8}
+
 /* tile = book */
 .tile{background:none;border:0;padding:0;text-align:left;cursor:pointer;color:inherit;font:inherit;display:flex;flex-direction:column;gap:9px;width:100%}
 .cover{position:relative;aspect-ratio:2/3;border-radius:3px 8px 8px 3px;box-shadow:var(--shadow);overflow:hidden;color:#fff;padding:14px 14px 12px 18px;display:flex;flex-direction:column;justify-content:space-between;
@@ -190,6 +196,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
   <section class="shelf" id="s-read_today"><h2>Tonight <small id="n-read_today"></small></h2><div class="grid"></div></section>
   <section class="shelf" id="s-read_next"><h2>Next <small id="n-read_next"></small></h2><div class="grid"></div></section>
   <section class="shelf" id="s-later"><h2>Later <small id="n-later"></small></h2><div class="grid"></div></section>
+  <section class="shelf" id="s-read" style="display:none"><h2><button type="button" id="read-toggle" aria-expanded="false" aria-controls="g-read">Read <small id="n-read"></small><span class="chev" aria-hidden="true">▾</span></button></h2><div class="grid" id="g-read"></div></section>
 </main>
 
 <div class="reader" id="reader" role="dialog" aria-modal="true" aria-labelledby="r-title">
@@ -239,7 +246,13 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
   // overall score: rank's priority, 0-10 (must-read can push it over, so clamp), two decimals
   const score10 = v => v == null ? '–' : Math.max(0, Math.min(10, Number(v))).toFixed(2);
 
-  const subline = () => { document.getElementById('sub').textContent = `${items.filter(it => !it.gone).length} saved · generated ${(DATA.generatedAt||'').replace('T',' ').replace(/:\d\d(\.\d+)?Z$/,' UTC')}${LIVE.mode() === 'live' ? ' · saves to your agent' : ''}`; };
+  // finished articles sit in the bucket "read"; `home` keeps the shelf an article came from, for Back to queue
+  const isRead = it => it.bucket === 'read';
+  const setRead = (it, at) => { if (!isRead(it)) it.home = it.bucket; it.bucket = 'read'; it.doneAt = at || it.doneAt || new Date().toISOString(); };
+  const setUnread = it => { if (isRead(it)) it.bucket = it.home || 'later'; };
+  const day = iso => { const d = new Date(iso || ''); return isNaN(d) ? '' : d.toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'}); };
+
+  const subline = () => { document.getElementById('sub').textContent = `${items.filter(it => !it.gone && !isRead(it)).length} saved · generated ${(DATA.generatedAt||'').replace('T',' ').replace(/:\d\d(\.\d+)?Z$/,' UTC')}${LIVE.mode() === 'live' ? ' · saves to your agent' : ''}`; };
 
   // what the reader has to look at themselves: fetch failures and analyses that keep failing
   (function(){
@@ -271,11 +284,11 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
           <div class="src serif">${esc(domain(it.url))}</div>
         </div>
         <div class="mid"><div class="title serif">${esc(it.title||it.url)}</div></div>
-        <div class="foot"><span>${it.kind ? esc(it.kind)+' · ' : ''}${esc(it.minutes)} min${HL.current(it).length ? ' · '+HL.current(it).length+' ✎' : ''}</span><span class="badge" title="Overall score: half relevance, half quality; long reads lose a point, must-read gains three">${score10(it.priority)}</span></div>
+        <div class="foot"><span>${it.kind ? esc(it.kind)+' · ' : ''}${esc(it.minutes)} min${HL.current(it).length ? ' · '+HL.current(it).length+' ✎' : ''}</span>${isRead(it) ? `<span>${day(it.doneAt) ? 'read '+day(it.doneAt) : ''}</span>` : `<span class="badge" title="Overall score: half relevance, half quality; long reads lose a point, must-read gains three">${score10(it.priority)}</span>`}</div>
       </div>
       <div class="under">
         <div class="bars">
-          <span>relevance</span><div class="bar rl">${slots(it.relevance)}</div><span class="v">${num(it.relevance)}</span>
+          ${isRead(it) ? '' : `<span>relevance</span><div class="bar rl">${slots(it.relevance)}</div><span class="v">${num(it.relevance)}</span>`}
           <span>hard-won</span><div class="bar hw">${slots(it.hardWon&&it.hardWon.score)}</div><span class="v">${num(it.hardWon&&it.hardWon.score)}</span>
           <span>grounded</span><div class="bar gr">${slots(it.grounded&&it.grounded.score)}</div><span class="v">${num(it.grounded&&it.grounded.score)}</span>
         </div>
@@ -284,14 +297,22 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
     return b;
   }
 
+  let readOpen = false;
   function render(filter, q){
     q = (q||'').trim().toLowerCase();
-    for (const key of ['read_today','read_next','later']){
+    for (const key of ['read_today','read_next','later','read']){
       const sec = document.getElementById('s-'+key), grid = sec.querySelector('.grid');
       grid.innerHTML = '';
       const rows = items.filter(it => !it.gone && it.bucket===key && (filter==='all' || (it.topics||[]).includes(filter)) && (!q || [it.title, it.tldr, (it.topics||[]).join(' '), it.category, it.markdown, HL.current(it).map(h => h.exact+' '+(h.note||'')).join(' ')].join(' ').toLowerCase().includes(q)));
       document.getElementById('n-'+key).textContent = rows.length ? `${rows.length}` : '';
-      sec.style.display = (filter==='all' || rows.length) ? '' : 'none';
+      sec.style.display = (rows.length || (filter==='all' && key!=='read')) ? '' : 'none';
+      if (key==='read'){
+        const shown = readOpen || !!q;  // a search looks here too, so its matches must show
+        document.getElementById('read-toggle').setAttribute('aria-expanded', shown);
+        grid.classList.toggle('hidden', !shown);
+        if (!shown) continue;
+        rows.sort((a, b) => (b.doneAt||'').localeCompare(a.doneAt||''));  // last finished first
+      }
       if (!rows.length){ grid.insertAdjacentHTML('beforeend', `<div class="empty">${q ? 'No match.' : 'Nothing here.'}</div>`); continue; }
       rows.forEach(it => grid.appendChild(tile(it)));
     }
@@ -475,8 +496,9 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
         stale = !!(doc.template && DATA.template && doc.template !== DATA.template);  // the skill on the agent has a newer template
         for (const it of items){
           const s = known[it.id];
-          if (!s || s.status === 'done' || s.status === 'archived') it.gone = true;  // finished, archived or deleted since this version was published
-          else it.highlights = Array.isArray(s.highlights) ? s.highlights : [];
+          if (!s || s.status === 'archived'){ it.gone = true; continue; }  // archived or deleted since this version was published
+          if (s.status === 'done') setRead(it, s.doneAt); else setUnread(it);
+          it.highlights = Array.isArray(s.highlights) ? s.highlights : [];
         }
         mode = 'live';
         for (const it of items) if (!it.gone && HL.current(it).some(h => HL.isLocal(it, h.id))) saveSoon(it);  // edits kept in this browser before
@@ -491,7 +513,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
     }
     // After the page shows: every article in queue order, three at a time, so opening one is instant and search covers the text.
     async function prefetch(){
-      const todo = items.filter(it => it.text && it.markdown == null && !it.gone);
+      const todo = items.filter(it => it.text && it.markdown == null && !it.gone && !isRead(it));  // a finished article loads when it is opened
       const worker = async () => {
         while (todo.length && mode === 'live'){
           const it = todo.shift();
@@ -516,7 +538,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
     const pending = it => !!(timers[it.id] || inflight[it.id]);
     async function act(it, action){
       if (pending(it)) await save(it);
-      return action === 'delete' ? call('DELETE', path(it)) : call('PATCH', path(it), {status: action === 'done' ? 'done' : 'archived'});
+      return action === 'delete' ? call('DELETE', path(it)) : call('PATCH', path(it), {status: {done: 'done', reopen: 'unread'}[action] || 'archived'});
     }
     function ask(text){ if (!bridged) return false; try { platform.sendPrompt(text); return true; } catch { return false; } }
     const askToStart = () => ask('Read later: the library page cannot reach its server. Start it with the read-later-deliver skill (server.py --ensure ~/work/read-later), then tell me whether it answers.');
@@ -540,7 +562,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
         <div style="min-width:0;flex:1">
           <h2 id="r-title" class="serif">${esc(it.title||it.url)}</h2>
           <div class="meta">
-            <span title="Overall score, 0-10"><b>${score10(it.priority)}</b></span><span>${esc(domain(it.url))}</span>${it.author ? `<span>${esc(it.author)}</span>` : ''}${it.published ? `<span>${esc(it.published)}</span>` : ''}
+            ${isRead(it) ? (day(it.doneAt) ? `<span>read ${day(it.doneAt)}</span>` : '') : `<span title="Overall score, 0-10"><b>${score10(it.priority)}</b></span>`}<span>${esc(domain(it.url))}</span>${it.author ? `<span>${esc(it.author)}</span>` : ''}${it.published ? `<span>${esc(it.published)}</span>` : ''}
             <span>${it.kind ? esc(it.kind)+' · ' : ''}${esc(it.minutes)} min</span><span>${esc(it.category)}${it.contentType ? ' · '+esc(it.contentType) : ''}</span>
             ${it.via && it.via.by ? `<span>shared by ${esc(it.via.by)}${it.via.ref ? ` <a href="${esc(it.via.ref)}" target="_blank" rel="noopener" title="Open the Slack message">↗</a>` : ''}</span>` : ''}
             <a href="${esc(it.url)}" target="_blank" rel="noopener">Open original ↗</a>
@@ -556,7 +578,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
         ${(it.keyClaims||[]).length ? `<ul class="claims">${it.keyClaims.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>` : ''}
         <div class="scores">
           ${sc('hardWon','hard-won','hw',(it.hardWon||{}).score,(it.hardWon||{}).reason)}${sc('grounded','grounded','gr',(it.grounded||{}).score,(it.grounded||{}).reason)}
-          ${sc('relevance','relevance','rl',it.relevance,`From the weights of its topics in topics.md. Priority ${it.priority}${(it.notes||[]).length ? ' · '+it.notes.join(', ') : ''}.`)}
+          ${isRead(it) ? '' : sc('relevance','relevance','rl',it.relevance,`From the weights of its topics in topics.md. Priority ${it.priority}${(it.notes||[]).length ? ' · '+it.notes.join(', ') : ''}.`)}
         </div>
         <div class="tags">${(it.topics||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>
         <div class="divider">The article</div>
@@ -609,14 +631,15 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
         ${hlOn ? `<span class="swatches" role="radiogroup" aria-label="Highlight color">${HL.COLORS.map(c => `<button class="sw" data-c="${c}" aria-pressed="${c === color}" title="${c}" aria-label="${c}"></button>`).join('')}</span>` : ''}
         <span class="sep"></span>
         ${live ? '' : `<button class="chip" id="hl-copy" ${list.length ? '' : 'disabled'} title="Copy highlights.json for your agent">Copy for chat</button>`}
-        <button class="chip" id="hl-done" title="${live ? 'Mark it as read; it leaves the queue' : 'Copy a done message, with the highlights, for your agent'}">Done reading</button>
+        ${!isRead(it) ? `<button class="chip" id="hl-done" title="${live ? 'Mark it as read; it moves to the Read shelf' : 'Copy a done message, with the highlights, for your agent'}">Done reading</button>`
+          : live ? '<button class="chip" id="hl-reopen" title="Mark it as not read; the next refresh ranks it again">Back to queue</button>' : ''}
         <button class="chip" id="hl-remove" title="${live ? 'Archive it: it leaves the queue, the folder stays' : 'Copy a message asking your agent to archive this article (it leaves the queue, the folder stays)'}">Archive</button>
         <button class="chip danger" id="hl-delete" title="${live ? 'Delete it for good, with its highlights' : 'Copy a message asking your agent to delete this article for good'}">Delete</button>`;
       tools.querySelector('#hl-toggle').addEventListener('click', () => { hlOn = !hlOn; closePop(); article.classList.toggle('hl-on', hlOn); renderTools(); renderPanel(); });
       tools.querySelectorAll('.sw').forEach(b => b.addEventListener('click', () => { HL.setColor(b.dataset.c); renderTools(); }));
       tools.querySelector('#hl-copy')?.addEventListener('click', () => HL.emit(it, 'highlight', ui));
-      for (const [id, action] of [['#hl-done', 'done'], ['#hl-remove', 'remove'], ['#hl-delete', 'delete']]){
-        const b = tools.querySelector(id);
+      for (const [id, action] of [['#hl-done', 'done'], ['#hl-reopen', 'reopen'], ['#hl-remove', 'remove'], ['#hl-delete', 'delete']]){
+        const b = tools.querySelector(id); if (!b) continue;
         b.addEventListener('click', () => LIVE.mode() === 'live' ? liveAct(action, b) : HL.emit(it, action, ui));
       }
     }
@@ -630,11 +653,12 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
       tools.querySelectorAll('.chip').forEach(c => c.disabled = true);
       try {
         await LIVE.act(it, action);
-        it.gone = true; close(); subline(); render(filter, document.getElementById('q').value);
-        toast({done: 'Marked as read.', remove: 'Archived. It left the queue.', delete: 'Deleted for good.'}[action]);
+        if (action === 'done') setRead(it, new Date().toISOString()); else if (action === 'reopen') setUnread(it); else it.gone = true;
+        close(); subline(); render(filter, document.getElementById('q').value);
+        toast({done: 'Marked as read. It is on the Read shelf.', reopen: 'Back in the queue. The next refresh ranks it again.', remove: 'Archived. It left the queue.', delete: 'Deleted for good.'}[action]);
       } catch (err){
         const why = LIVE.fail(err);
-        if (LIVE.mode() === 'live'){ toast(`Not done: ${why}`); renderTools(); }
+        if (LIVE.mode() === 'live' || action === 'reopen'){ toast(`Not done: ${why}`); renderTools(); }
         else HL.emit(it, action, ui);  // the server is gone: the same request as a chat paste
       }
     }
@@ -702,6 +726,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
   renderTopics();
   document.getElementById('q').addEventListener('input', e => render(filter, e.target.value));
   render(filter, '');
+  document.getElementById('read-toggle').addEventListener('click', () => { readOpen = document.getElementById('read-toggle').getAttribute('aria-expanded') !== 'true'; render(filter, document.getElementById('q').value); });
   const want = decodeURIComponent(location.hash.slice(1)); const hit = want && items.find(i => i.id === want); if (hit) open(hit);
 
   const conn = document.getElementById('conn');

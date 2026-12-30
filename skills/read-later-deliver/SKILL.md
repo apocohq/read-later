@@ -3,22 +3,22 @@ name: read-later-deliver
 description: Publishes the read-later queue as one interactive artifact in the DAM artifact library, updating the same artifact each time the queue changes, and runs the small server the page saves highlights, Done, Archive and Delete to. Use after read-later-rank, when asked to publish or show the reading queue, on the daily schedule, when asked to start the read-later server, or when the reader pastes a "Read later highlights" JSON (highlights.json) or says they are done reading.
 compatibility: DAM agent with the dam CLI 0.3 or later, the platform's own DAM connection (its "Make and share artifacts" switch on) and interactive artifacts (the reader turns on Interactive artifacts in DAM's settings). Python 3.11+, standard library only.
 metadata:
-  version: "0.3"
+  version: "0.4"
 ---
 
 # Read Later · Deliver
 
-Publishes the reader's library as one self-contained page in the artifact library: a shelf of book-like tiles (Tonight, Next, Later), each with its scores as bars. A tile carries category, topic and publisher in that order at the top, so the same fact sits at the same height on every tile, and a monochrome mark of the publisher (GitHub, YouTube, X, Spotify, Substack, Medium, LinkedIn, Hacker News, papers) or of the medium in the top right corner. Above the shelves, **Needs attention** lists what the reader must handle themselves, with one **Open all** button that opens every link in a tab: the fix is always to open the page and save it again with the extension; a click opens the TL;DR, claims, scores (reasons on click) and the full article text, with a highlighter. One artifact, one link, a new version each time the data changes. Nothing is published when nothing changed.
+Publishes the reader's library as one self-contained page in the artifact library: a shelf of book-like tiles (Tonight, Next, Later), each with its scores as bars. A tile carries category, topic and publisher in that order at the top, so the same fact sits at the same height on every tile, and a monochrome mark of the publisher (GitHub, YouTube, X, Spotify, Substack, Medium, LinkedIn, Hacker News, papers) or of the medium in the top right corner. Above the shelves, **Needs attention** lists what the reader must handle themselves, with one **Open all** button that opens every link in a tab: the fix is always to open the page and save it again with the extension; a click opens the TL;DR, claims, scores (reasons on click) and the full article text, with a highlighter. Below them, **Read** holds the finished articles (newest first, at most 200), closed until the reader opens it or searches; **Back to queue** in the reader puts one back. One artifact, one link, a new version each time the data changes. Nothing is published when nothing changed.
 
-The page is `assets/template.html` (design). Its data is `library.json`, which `scripts/render.py` writes from `queue.json` and the items' `item.json` and `highlights.json`, and which is published with the page as DAM page data (`data/library.json`). The article text (`content.md`) is not in the page, which keeps it small: the page loads each article from the server below, all of them in the background after it opens, so opening one is instant and search covers the text. Where the page cannot reach the server (the library preview, a shared link, the server down), the reader shows the TL;DR, claims and scores, and links the original. To restyle for one reader, copy the template to `~/work/read-later/template.html` and edit; the copy wins.
+The page is `assets/template.html` (design). Its data is `library.json`, which `scripts/render.py` writes from `queue.json` and the items' `item.json` and `highlights.json`, and which is published with the page as DAM page data (`data/library.json`). The article text (`content.md`) is not in the page, which keeps it small: the page loads each article from the server below, all of them in the background after it opens, so opening one is instant and search covers the text; a finished article loads when it is opened, and search covers its title, TL;DR, topics and highlights. Where the page cannot reach the server (the library preview, a shared link, the server down), the reader shows the TL;DR, claims and scores, and links the original. To restyle for one reader, copy the template to `~/work/read-later/template.html` and edit; the copy wins.
 
 ## Highlights
 
-In the reader pane the reader turns the highlighter on (pen icon in the sticky header, with five colors), selects text, and gets a mark; clicking a mark adds a note, changes its color or removes it. The list of highlights sits below the article. The header also has **Done reading**, **Archive** (it leaves the queue, the folder stays) and **Delete** (the folder goes, for good; it asks for a second click).
+In the reader pane the reader turns the highlighter on (pen icon in the sticky header, with five colors), selects text, and gets a mark; clicking a mark adds a note, changes its color or removes it. The list of highlights sits below the article. The header also has **Done reading** (it moves to the Read shelf; there the button is **Back to queue**, in live mode only), **Archive** (it leaves the queue, the folder stays) and **Delete** (the folder goes, for good; it asks for a second click).
 
 The page has two modes:
 
-- **Live**, in the preview beside the chat with this agent, when the [server](#server) answers. Every highlight edit saves to `items/<folder>/highlights.json` half a second later; Done, Archive and Delete change the item at once and the tile leaves the shelf. On load the page asks the server for the current state, so items finished or removed since the last publish are hidden and highlights from other browsers show. **Refresh** in the header sends the nightly refresh task to this chat; run it as the schedule would. When the template on the agent is newer than the one the page was rendered from (the skill was updated), the page says it is out of date and offers **Ask the agent to republish it**.
+- **Live**, in the preview beside the chat with this agent, when the [server](#server) answers. Every highlight edit saves to `items/<folder>/highlights.json` half a second later; Done, Back to queue, Archive and Delete change the item at once and the tile moves or leaves. On load the page asks the server for the current state, so items finished since the last publish show under Read, removed ones are hidden and highlights from other browsers show. **Refresh** in the header sends the nightly refresh task to this chat; run it as the schedule would. When the template on the agent is newer than the one the page was rendered from (the skill was updated), the page says it is out of date and offers **Ask the agent to republish it**.
 - **Chat paste**, anywhere else (the artifact library), or when the server does not answer. The page says so and offers **Retry** and **Ask the agent to start it**, which sends a prompt to this chat. Highlights live in the browser until **Copy for chat** or **Done reading** puts `highlights.json` on the clipboard, and Archive and Delete copy a one-line request. The reader pastes it into chat; see below.
 
 ### When the reader asks you to start the server
@@ -44,7 +44,7 @@ If the paste starts with "Read later, done reading, mark it as read: <url>", als
 
 ## Available scripts
 
-- **`scripts/render.py`** — writes `queue.html` and `library.json` and prints `{"html", "data", "changed", "artifactId", "replaces", "items"}`. It records the data's hash in `deliver.json`, so `changed` is false when nothing in the queue, the items or their highlights changed since the last publish. It leaves out items that are done or archived, or whose folder is gone, since rank wrote the queue.
+- **`scripts/render.py`** — writes `queue.html` and `library.json` and prints `{"html", "data", "changed", "artifactId", "replaces", "items"}`. It records the data's hash in `deliver.json`, so `changed` is false when nothing in the queue, the items or their highlights changed since the last publish. It leaves out of the queue shelves items that are done or archived, or whose folder is gone, since rank wrote the queue, and adds the finished ones from `items/` and `done/` as the Read shelf.
 - **`scripts/server.py`** — the page's server; see [Server](#server).
 
 ## Run
@@ -72,10 +72,11 @@ Do not read `queue.html` or `library.json` into your context; they are generated
 | call | does |
 |---|---|
 | `GET /health` | version and pid |
-| `GET /items` | status and highlights of every folder in `items/`, and the hash of the current template |
+| `GET /items` | status and highlights of every folder in `items/` and `done/`, and the hash of the current template |
 | `GET /items/<folder>/content` | the article text the reader shows (`content.md` without front matter, cut at 12,000 words) |
 | `PUT /items/<folder>/highlights` | replaces `highlights.json` with the page's file (only the known fields are kept) |
 | `PATCH /items/<folder>` `{"status": "done" \| "archived"}` | the same change as ingest's `done` and `remove` events |
+| `PATCH /items/<folder>` `{"status": "unread"}` | puts a finished item back in the queue, out of `done/` if prune moved it |
 | `DELETE /items/<folder>` | removes the folder from `items/`, `done/` or `archive/`, like a `delete` event |
 
 Each change appends a line to `feedback.jsonl` (`via page`); highlights only when their count changes.

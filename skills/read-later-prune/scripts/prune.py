@@ -26,8 +26,11 @@ from pathlib import Path
 DEFAULT_MAX_AGE_DAYS = 90  # about three months
 
 
-def first_capture(item: dict) -> date | None:
-    ats = sorted(c.get("at", "") for c in item.get("captures", []) if c.get("at"))
+def unread_since(item: dict) -> date | None:
+    if item.get("reopenedAt"):  # the reader put it back in the queue: unread since then
+        ats = [item["reopenedAt"]]
+    else:
+        ats = sorted(c.get("at", "") for c in item.get("captures", []) if c.get("at"))
     if not ats:
         return None
     m = re.match(r"(\d{4})-(\d{2})-(\d{2})", ats[0])
@@ -44,7 +47,7 @@ def verdict(item: dict, today: date, max_age: int) -> tuple[str, str] | None:
     if (item.get("analysis") or {}).get("contentType") == "not-an-article":
         return "archive", "not an article"
     if status in ("extracted", "analyzed") and not item.get("mustRead"):
-        first = first_capture(item)
+        first = unread_since(item)
         if first and (today - first).days > max_age:
             return "archive", f"unread for more than {max_age} days"
     return None
