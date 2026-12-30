@@ -3,10 +3,11 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Read later: a Chrome extension that bookmarks pages into a DAM agent, and the skill that turns them into a reading queue.",
+  "description": "Read later: a Chrome and Firefox extension that bookmarks pages into a DAM agent, and the skill that turns them into a reading queue.",
   "scripts": {
     "typecheck": "tsc -p extension --noEmit",
-    "ext:build": "esbuild extension/src/background.ts extension/src/options.ts --bundle --format=esm --outdir=extension/dist --target=chrome120 && cp extension/manifest.json extension/src/options.html extension/dist/ && rm -rf extension/dist/icons && cp -R extension/icons extension/dist/icons"
+    "ext:build": "esbuild extension/src/background.ts extension/src/options.ts --bundle --format=esm --outdir=extension/dist --target=chrome121,firefox140 && cp extension/manifest.json extension/src/options.html extension/dist/ && rm -rf extension/dist/icons && cp -R extension/icons extension/dist/icons",
+    "ext:sign": "pnpm ext:build && pnpm dlx web-ext@10 sign --channel unlisted --source-dir extension/dist --artifacts-dir extension/signed"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.280",

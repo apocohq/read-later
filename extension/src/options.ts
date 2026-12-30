@@ -34,10 +34,13 @@ const current = (): Settings => ({
   repoDir: repoDir.value.trim() || DEFAULT_SETTINGS.repoDir,
 });
 
+/** Without the port, which Firefox does not allow in a match pattern; the pattern then covers every port. */
+const originPattern = (h: string): string => `${new URL(h).protocol}//${new URL(h).hostname}/*`;
+
 /** Every https host is granted at install; a loopback DAM host (http) is optional and asked for here. */
-async function ensureHostPermission(h: string): Promise<boolean> {
-  const origin = `${new URL(h).origin}/*`;
-  return (await chrome.permissions.contains({ origins: [origin] })) || chrome.permissions.request({ origins: [origin] });
+function ensureHostPermission(h: string): Promise<boolean> {
+  // No await before the request: Firefox accepts it only straight from the click. A host that is already granted asks nothing.
+  return chrome.permissions.request({ origins: [originPattern(h)] });
 }
 
 function showManualId(): void {
@@ -56,8 +59,7 @@ async function loadAgents(fromUserGesture = false): Promise<void> {
   } catch {
     return;
   }
-  const origin = `${new URL(s.host).origin}/*`;
-  if (!fromUserGesture && !(await chrome.permissions.contains({ origins: [origin] }))) {
+  if (!fromUserGesture && !(await chrome.permissions.contains({ origins: [originPattern(s.host)] }))) {
     hint(`<button type="button" class="linkbtn" id="allow">Allow access to ${esc(new URL(s.host).host)}</button> to list your agents.`);
     $("allow").addEventListener("click", () => void loadAgents(true));
     return;

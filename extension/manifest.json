@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DAM Read Later",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "One click sends the page you are on to your Read Later agent on DAM, which decides whether it is worth your time.",
   "permissions": [
     "activeTab",
@@ -23,7 +23,8 @@
       "32": "icons/default-32.png",
       "48": "icons/default-48.png",
       "128": "icons/default-128.png"
-    }
+    },
+    "default_area": "navbar"
   },
   "options_ui": {
     "page": "options.html",
@@ -31,6 +32,9 @@
   },
   "background": {
     "service_worker": "background.js",
+    "scripts": [
+      "background.js"
+    ],
     "type": "module"
   },
   "commands": {
@@ -52,5 +56,22 @@
     "32": "icons/default-32.png",
     "48": "icons/default-48.png",
     "128": "icons/default-128.png"
+  },
+  "minimum_chrome_version": "121",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "dam-read-later@apocohq.github.io",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "authenticationInfo",
+          "browsingActivity",
+          "websiteContent"
+        ]
+      }
+    }
   }
 }

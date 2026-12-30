@@ -1,6 +1,6 @@
 # DAM Read Later browser extension
 
-Chrome and Arc, Manifest V3. One click captures the current page (URL, title, selection, and the rendered HTML with scripts and styles stripped; for a PDF tab just URL and title, the agent fetches the file) and uploads it as a file into your agent's workspace on DAM. The agent's next refresh picks it up from `work/read-later/inbox/`.
+Chrome and Arc (121 or later), Firefox and browsers built on it such as Zen (140 or later). Manifest V3, one build for all of them. One click captures the current page (URL, title, selection, and the rendered HTML with scripts and styles stripped; for a PDF tab just URL and title, the agent fetches the file) and uploads it as a file into your agent's workspace on DAM. The agent's next refresh picks it up from `work/read-later/inbox/`.
 
 No Slack app, no GitHub token. The only credential is a DAM API key.
 
@@ -12,8 +12,17 @@ No Slack app, no GitHub token. The only credential is a DAM API key.
    pnpm install
    pnpm ext:build        # writes extension/dist/
    ```
-3. **Load it.** `chrome://extensions` → Developer mode → Load unpacked → pick `extension/dist`. Arc: same page via `arc://extensions`.
-4. **Configure.** Open the extension options (right-click the icon → Options). Enter the DAM host origin and API key, click *Load agents*, pick the agent, keep the folder as `work/read-later` (paths are relative to the agent's home directory; this is the state dir the skills read). Save. The extension holds access to every https site from install: it sends to any DAM host, and it reads pages that show their text in a frame from another site (a claude.ai artifact). Chrome warns about that access when you install it. Only a local DAM host over http asks for permission on Save.
+3. **Load it.** `chrome://extensions` → Developer mode → Load unpacked → pick `extension/dist`. Arc: same page via `arc://extensions`. Chrome may warn about `browser_specific_settings` and `background.scripts`; they are for Firefox.
+
+   **Firefox and Zen** install only extensions that Mozilla signed, so sign your build once. It stays unlisted: Mozilla gets the code, the public store does not show it.
+   1. Sign in at [addons.mozilla.org](https://addons.mozilla.org) and create API credentials under [Manage API Keys](https://addons.mozilla.org/developers/addon/api/key/).
+   2. Run `WEB_EXT_API_KEY=<JWT issuer> WEB_EXT_API_SECRET=<JWT secret> pnpm ext:sign`. It writes an `.xpi` file to `extension/signed/`.
+   3. Open the `.xpi` file in the browser and confirm.
+
+   An extension id belongs to the account that signed it first. To sign with another account, change `browser_specific_settings.gecko.id` in `manifest.json`. Mozilla signs each version number once, so raise `version` before you sign again.
+
+   To try a build without signing: `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → `extension/dist/manifest.json`. It is gone after a restart.
+4. **Configure.** Open the extension options (right-click the icon → Options; in Firefox *Manage Extension*, then *Preferences*). Enter the DAM host origin and API key, click *Load agents*, pick the agent, keep the folder as `work/read-later` (paths are relative to the agent's home directory; this is the state dir the skills read). Save. The extension holds access to every https site from install: it sends to any DAM host, and it reads pages that show their text in a frame from another site (a claude.ai artifact). The browser shows that access when you install it. Only a local DAM host over http asks for permission on Save.
 5. **Test upload** writes a small `.txt` file into `work/read-later/inbox/` on the agent. Ingest skips non-JSON files; delete it whenever.
 
 ## Use
@@ -23,7 +32,7 @@ No Slack app, no GitHub token. The only credential is a DAM API key.
 - *Mark as read* in the same menus sends a `done` event; the agent moves the item to `done/` and it leaves the queue. The icon turns into a grey bookmark with a check, and stays that way when you come back to the page.
 - *Archive in Read Later* and *Delete from Read Later* are also in both menus. Archive keeps the item folder on the agent; delete removes it for good.
 - Select text first to attach it as a hint about why the page matters.
-- The toolbar icon tells you what happened: a grey dashed outline marching around the bookmark while uploading, a green bookmark with a check when saved, a gold solid bookmark with the check cut out for must read, a grey bookmark with a check once you marked it as read, a grey exclamation mark for a failure (details in the service worker console). Idle, done and error states stay in the same grey as the other toolbar icons, so colour only ever means "this page is in your queue".
+- The toolbar icon tells you what happened: a grey dashed outline marching around the bookmark while uploading, a green bookmark with a check when saved, a gold solid bookmark with the check cut out for must read, a grey bookmark with a check once you marked it as read, a grey exclamation mark for a failure (details in the background script's console). Idle, done and error states stay in the same grey as the other toolbar icons, so colour only ever means "this page is in your queue".
 - The extension remembers what it sent (locally, per browser profile) and shows the saved or done icon again when you return to that page. Tracking parameters and fragments are ignored when matching.
 
 The upload wakes a hibernated agent, so the first capture after a quiet period can take up to two minutes. Later ones are instant.
@@ -47,4 +56,4 @@ The strongest remaining hardening is server-side rather than in the extension: a
 
 ## Development
 
-`pnpm typecheck` covers `extension/src` with Chrome types. Rebuild with `pnpm ext:build` and click *Reload* on `chrome://extensions`. `dist/` is gitignored.
+`pnpm typecheck` covers `extension/src` with Chrome types. Rebuild with `pnpm ext:build` and click *Reload* on `chrome://extensions` or `about:debugging`. Firefox runs the background script as an event page, Chrome as a service worker; both stop when idle, so keep no state in memory. Ask for a permission straight from the click, with nothing awaited before it: Firefox refuses it otherwise. `dist/` is gitignored.
