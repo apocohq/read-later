@@ -9,6 +9,7 @@ put this folder on sys.path, import library_api, and pass what comes after its p
     GET    /library                    everything a library page shows (render.py's library()), read now
     GET    /items                      {"items": {"<folder>": {"status", "highlights"}}} for every folder in items/ and done/,
                                        and "template": the hash of the page a render would publish now
+    GET    /search?q=words             {"items": ["<folder>", …]}: articles in items/ and done/ whose text holds the words as typed
     GET    /items/<folder>/content     {"item", "markdown"}: the article text the page shows (render.py's article_text)
     PUT    /items/<folder>/highlights  body: the page's highlights.json; replaces the file
     PATCH  /items/<folder>             body: {"status": "done" | "archived" | "unread"}; unread puts a finished item back in items/
@@ -90,6 +91,21 @@ class State:
                 out[p.parent.name] = {"status": item.get("status"), "highlights": self.highlights_of(p.parent),
                                       **({"doneAt": item["doneAt"]} if item.get("doneAt") else {})}
         return {"items": out, "template": template_hash(page(self.root)[1])}
+
+    def search(self, query: str) -> dict:
+        """The page searches titles and summaries itself; this looks into the article texts, which it does not have."""
+        words = " ".join(query.lower().split())
+        if len(words) < 3:
+            return {"items": []}
+        hits = []
+        for pool in ("items", "done"):
+            for p in sorted((self.root / pool).glob("*/content.md")):
+                try:
+                    if words in " ".join(p.read_text(errors="replace").lower().split()):
+                        hits.append(p.parent.name)
+                except OSError:
+                    continue
+        return {"items": hits}
 
     def put_highlights(self, name: str, body: dict) -> dict:
         path = self.folder(name, POOLS)
@@ -180,6 +196,7 @@ def clean_highlights(name: str, body: dict) -> dict:
 
 ROUTES = [
     ("GET", re.compile(r"^/library$"), lambda s, m, b: library(s.root)),
+    ("GET", re.compile(r"^/search$"), lambda s, m, b: s.search(b)),
     ("GET", re.compile(r"^/items$"), lambda s, m, b: s.items()),
     ("GET", re.compile(r"^/items/([^/]+)/content$"), lambda s, m, b: {"item": m[1], "markdown": article_text(s.folder(m[1], POOLS))}),
     ("PUT", re.compile(r"^/items/([^/]+)/highlights$"), lambda s, m, b: s.put_highlights(m[1], b)),
@@ -189,7 +206,10 @@ ROUTES = [
 
 
 def handle(root: Path, method: str, path: str, body: object = None) -> tuple[int, dict]:
-    path = urllib.parse.unquote(path.split("?", 1)[0])
+    path, _, query = path.partition("?")
+    path = urllib.parse.unquote(path)
+    if method == "GET":
+        body = urllib.parse.parse_qs(query).get("q", [""])[0][:200]
     try:
         for verb, pattern, fn in ROUTES:
             if (m := pattern.match(path)) and verb == method:

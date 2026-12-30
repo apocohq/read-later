@@ -43,6 +43,12 @@ class Api(unittest.TestCase):
         self.assertEqual(self.call("POST", "/items/a", {})[0], 405)
         self.assertEqual(self.call("GET", "/etc")[0], 404)
 
+    def test_search(self):
+        self.assertEqual(self.call("GET", "/search?q=BODY%20%20a")[1], {"items": ["a"]})
+        self.assertEqual(self.call("GET", "/search?q=body")[1], {"items": ["a", "b", "c"]})
+        for q in ("/search", "/search?q=", "/search?q=bo", "/search?q=nothing+here"):
+            self.assertEqual(self.call("GET", q)[1], {"items": []})
+
     def test_status(self):
         self.assertEqual(self.call("PATCH", "/items/a", {"status": "x"})[0], 400)
         self.assertEqual(self.call("PATCH", "/items/a", [])[0], 400)

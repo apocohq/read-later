@@ -79,7 +79,7 @@ def make_handler(root: Path):
                 except ValueError:
                     self.reply(400, {"error": "body is not JSON"})
                     return
-                self.reply(*library_api.handle(root, self.command, path, body))
+                self.reply(*library_api.handle(root, self.command, self.path, body))
             except Exception as err:  # noqa: BLE001 - one bad request must not stop the server
                 log(f"error     {self.command} {path}: {err!r}")
                 self.reply(500, {"error": "internal error, see server.log"})
