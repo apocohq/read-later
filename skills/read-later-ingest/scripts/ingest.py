@@ -782,7 +782,7 @@ def process(store: Store, canonical: str, evs: list[dict], args: argparse.Namesp
     if item["status"] == "done":  # a fresh capture of a finished item puts it back in the queue
         item["status"] = "analyzed" if item.get("analysis") else "extracted"
         item.pop("doneAt", None)
-        item["reopenedAt"] = now()  # its age for rank and prune counts from here
+        item["reopenedAt"] = now()  # rank counts a news item's age from here
         store.feedback({"item": found[0], "action": "reopen", "reason": f"captured again via {evs[-1].get('source', '?')}", "at": now()})
         print(f"reopened  items/{found[0]}", file=sys.stderr)
     markdown = None

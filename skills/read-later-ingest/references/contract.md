@@ -64,7 +64,7 @@ The folder is `<first capture time>-<title slug>`, e.g. `2026-09-07T13-00-00Z-ru
 | `url` | canonical URL, the item's identity. Tracking and share parameters dropped, `www.` removed; every form of a YouTube link (`youtu.be`, `m.youtube.com`, `shorts/`, `&t=`, `&list=`) becomes `https://youtube.com/watch?v=<id>` |
 | `title` | from extraction, else from the capture |
 | `status` | `captured` → `extracted` \| `failed` (adds `failure`, `attempts`, `failedAt`; ingest re-fetches up to 3 times, a day apart) → `analyzed` → `done` (adds `doneAt`) \| `archived` |
-| | A new `capture` of a `done` item reopens it: status back to `analyzed` (or `extracted` if never analyzed), `doneAt` removed, `reopenedAt` set, a `reopen` line in `feedback.jsonl`. **Back to queue** on the library page does the same. `rank` keeps a reopened news item whatever its age, and `prune` counts its unread days from `reopenedAt` |
+| | A new `capture` of a `done` item reopens it: status back to `analyzed` (or `extracted` if never analyzed), `doneAt` removed, `reopenedAt` set, a `reopen` line in `feedback.jsonl`. **Back to queue** on the library page does the same. `rank` counts the 90 days it shows a news item from `reopenedAt` or the newest capture |
 | `mustRead` | true once any capture said so; never reset |
 | `captures[]` | one per capture: `at`, `source`, and only the user's signals if present: `note`, `selectedText`, `recommendedBy`, `sourceRef` |
 | `author`, `published` | when found. `published` is heuristic; treat as approximate. For a video or audio item, `author` is the channel or show |
@@ -140,7 +140,7 @@ For a PDF the Markdown comes from PyMuPDF's layout analysis: headings by level, 
 
 ## Folders
 
-`items/` is the live pool and the only folder `rank` reads. `read-later-prune` moves whole item folders to `done/` (status `done`) or `archive/` (status `archived`, `not-an-article`, or unread for 90 days and not must-read). Nothing is deleted by prune; only a `delete` event removes a folder, and it works in all three.
+`items/` is the live pool and the only folder `rank` reads. `read-later-prune` moves whole item folders to `done/` (status `done`) or `archive/` (status `archived` or `not-an-article`). Nothing is deleted by prune; only a `delete` event removes a folder, and it works in all three.
 
 ## Slack state — `slack/`
 

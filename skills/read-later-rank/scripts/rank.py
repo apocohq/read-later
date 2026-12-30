@@ -15,7 +15,8 @@ Scoring, per item, all on a 0-10 scale:
                 - 1 if it takes over 18 minutes (4140 words at 230 wpm, or a long video or episode); the exact value, not the rounded minutes
                 + 3 if mustRead
     excluded: archived or done items, items without analysis, `not-an-article`,
-              news/announcements published more than 14 days ago (unless reopened).
+              news/announcements last saved (or put back in the queue) more than 90 days ago.
+              The publication date does not count: the reader chose to save the page.
 
 Buckets: the top 3 are "Read today", the next 4 "Read next", the rest "Later".
 Also lists what needs the reader's attention: items whose article could not be fetched
@@ -38,7 +39,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 DEFAULT_WEIGHT = 5
 LONG_READ_MINUTES = 18  # 4140 words at 230 wpm; compared exactly, not rounded
 WORDS_PER_MINUTE = 230
-NEWS_MAX_AGE_DAYS = 14
+NEWS_MAX_AGE_DAYS = 90  # since the reader last saved it
 WEIGHTS = {"relevance": 0.5, "quality": 0.5}
 RETRY_MAX = 3  # ingest.py stops fetching after this many attempts
 NOISE_PARAMS = re.compile(r"^(utm_|fbclid$|gclid$|mc_|ref$|source$|si$|nd$|dlsi$)")
@@ -68,15 +69,21 @@ def parse_date(value: str | None) -> date | None:
         return date(int(m[1]), int(m[2]), int(m[3])) if m else None
 
 
+def last_saved(item: dict) -> date | None:
+    """The day the reader last asked for this page: the newest capture, or when they put it back in the queue."""
+    days = [d for d in map(parse_date, [item.get("reopenedAt"), *(c.get("at") for c in item.get("captures", []))]) if d]
+    return max(days, default=None)
+
+
 def score(item: dict, weights: dict[str, int], today: date) -> tuple[float, dict] | None:
     a = item.get("analysis")
     if not a or item.get("status") in ("archived", "done") or a.get("contentType") == "not-an-article":
         return None
     if not isinstance(a.get("hardWon"), dict) or not isinstance(a.get("grounded"), dict):
         return None  # analysis from an older version; read-later-analyze will redo it
-    if a.get("contentType") in ("news", "announcement") and not item.get("reopenedAt"):  # the reader asked for a reopened one
-        pub = parse_date(item.get("published"))
-        if pub and (today - pub).days > NEWS_MAX_AGE_DAYS:
+    if a.get("contentType") in ("news", "announcement"):
+        saved = last_saved(item)
+        if saved and (today - saved).days > NEWS_MAX_AGE_DAYS:
             return None
     topics = a.get("topics", [])
     tw = sorted((weights.get(t, DEFAULT_WEIGHT) for t in topics), reverse=True) or [DEFAULT_WEIGHT]
