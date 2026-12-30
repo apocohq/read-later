@@ -169,6 +169,12 @@ Tested on a temporary agent (2026-10-28): `--ensure` starts the server under `pl
 
 Tested locally: every route and bad input (path traversal, wrong item, bad status, archived → done refused); a version change stops the old server and starts the new one; a Playwright run of the page against the real server with a mock bridge (17 checks: live saving, Done, Archive, two-click Delete, reload hides what changed, the banner and the prompt button when the server is down, no banner without the bridge).
 
+## Step 12 · Inside Guido  🚧 built, not live
+
+The reader wants one agent, not two. Guido holds mail, Slack and GitHub, so the web must not reach it: ingest gets a second helper without any connection that fetches and parses (`--helper`), all scripts get `--summary` (counts and labels, no titles), questions about an article run on the toolless helper from the page and answer into the page, and the page renders articles as DOM nodes only (`article.js`). The old renderer let a crafted image link put a working event handler into the page.
+
+Decisions: a page in Guido's own artifact, not a DAM App (an App runs on its own machine, cannot reach the agent's files, and is experimental) and not a second artifact. The helper never falls back to parsing on the parent. The fetch helper is not remade for each run, because only the owner can give a new one network access: a page that took it over could see later pages, but it holds no key and cannot reach the parent.
+
 ## Where things stand
 
 - Steps 1-10 work end to end. The live host is now `read-later`, with the two schedules at 18:00 Prague and Sundays 09:00; guido keeps the skills but both of its read-later schedules are disabled.

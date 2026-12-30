@@ -142,6 +142,13 @@ For a PDF the Markdown comes from PyMuPDF's layout analysis: headings by level, 
 
 `items/` is the live pool and the only folder `rank` reads. `read-later-prune` moves whole item folders to `done/` (status `done`) or `archive/` (status `archived`). Nothing is deleted by prune; only a `delete` event removes a folder, and it works in all three.
 
+## Settings and logs
+
+- `ingest.json`: `{"helper": "<name>"}`, the sub-agent that fetches and parses. No other key. Without the file, pages are parsed on this agent.
+- `analyze.json`: defaults for the analyze script (`helper`, `connection`, `model`, …).
+- `ingest-tries.json`: runs that broke on a page, per address; after three the item is `failed` and its event is in `inbox/failed/`.
+- `ingest.log`, `analyze.log`: the lines of the last `--summary` run. They hold titles and addresses from the web.
+
 ## Slack state — `slack/`
 
 Written only by `read-later-slack/scripts/slack.py`.

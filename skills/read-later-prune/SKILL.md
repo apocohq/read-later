@@ -3,7 +3,7 @@ name: read-later-prune
 description: Weekly housekeeping for read-later. Moves finished items to done/ and dropped items to archive/, then tidies the topic vocabulary in topics.md (weights for new labels, merges of near-duplicates). Use when asked to prune, clean up or tidy read-later, or on the weekly schedule.
 compatibility: Python 3.11+, standard library only.
 metadata:
-  version: "0.2"
+  version: "0.3"
 ---
 
 # Read Later · Prune
@@ -12,7 +12,7 @@ Keeps finished and dropped items out of the live pool, and the vocabulary clean.
 
 ## Available scripts
 
-- **`scripts/prune.py`** — moves item folders out of `items/`. `--dry-run` to preview.
+- **`scripts/prune.py`** — moves item folders out of `items/`. `--dry-run` to preview, `--summary` for counts only, `--merge OLD=NEW` and `--drop LABEL` to change topics in `topics.md` and on every item in one go.
 
 ## Run
 
@@ -29,8 +29,8 @@ Rules, in order: status `done` → `done/`; status `archived` (the reader un-boo
 Open `~/work/read-later/topics.md` and:
 
 1. **Weigh new labels.** Labels the analyzer coined arrive without a number. Give each one a weight from what you know of the reader; if `~/work/read-later/context.md` is missing or says `NO CONTEXT AVAILABLE`, leave them unweighted (they count as 5) and list them in your report instead.
-2. **Merge near-duplicates.** `coding-agents` next to `ai-agents`, `ci-cd` next to `testing`: keep the one with more items, delete the other, and replace it in every `items/*/item.json` that carries it. Do this with a small `sed` or `python3` one-liner, not by hand-editing thirty files.
-3. **Delete noise.** A label used once for something the reader will never search for can go, from the file and the item.
+2. **Merge near-duplicates.** `coding-agents` next to `ai-agents`, `ci-cd` next to `testing`: keep one: `python3 scripts/prune.py --merge ci-cd=testing ~/work/read-later`. Repeat `--merge` for more pairs.
+3. **Delete noise.** A label used once for something the reader will never search for can go: `--drop LABEL`.
 
 Do not touch the `# Categories` list without the reader; changing a shelf changes what the analyzer may return.
 

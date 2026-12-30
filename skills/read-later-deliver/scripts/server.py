@@ -10,14 +10,7 @@ It listens on 127.0.0.1:5555, the port DAM relays to (the Artifact API Port), an
 only inside STATE_DIR. DAM checks that the caller owns the artifact; this server checks every input.
 
     GET    /health                     {"app": "read-later", "version", "pid", "stateDir"}
-    GET    /items                      {"items": {"<folder>": {"status", "highlights"}}} for every folder in items/ and done/,
-                                       and "template": the hash of the template a render would use now
-    GET    /items/<folder>/content     {"item", "markdown"}: the article text the page shows (render.py's article_text)
-    PUT    /items/<folder>/highlights  body: the page's highlights.json; replaces the file
-    PATCH  /items/<folder>             body: {"status": "done" | "archived" | "unread"}; unread puts a finished item back in items/
-    DELETE /items/<folder>             removes the folder from items/, done/ or archive/ for good
-
-Each change appends one line to feedback.jsonl, like ingest does for the same change.
+and every route of library_api.py, which holds the rules.
 
 --ensure prints one JSON object: {"running": true, "started": true|false, "pid", "log"}, or {"running": false, "error", "log", "logTail"}.
 A running server of an older version (the skill was updated) is stopped and started again.
@@ -31,201 +24,32 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import shutil
 import signal
 import subprocess
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from render import article_text  # noqa: E402 - one rule for the article text, here and in render.py
+import library_api  # noqa: E402
 
 HOST, PORT = "127.0.0.1", 5555
 APP = "read-later"
-VERSION = hashlib.sha256(Path(__file__).read_bytes() + (Path(__file__).parent / "render.py").read_bytes()).hexdigest()[:12]  # a new server.py or render.py restarts the old one
+VERSION = hashlib.sha256(b"".join((Path(__file__).parent / n).read_bytes() for n in ("server.py", "library_api.py", "render.py"))).hexdigest()[:12]  # a change in any of them restarts the old server
 MAX_BODY = 1024 * 1024  # DAM's cap each way
-FOLDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
-COLORS = {"yellow", "green", "blue", "pink", "orange"}
-POOLS = ("items", "done", "archive")
-SKILL_DIR = Path(__file__).resolve().parent.parent
-
-
-def template_hash(root: Path) -> str:
-    """Same rule as render.py: STATE_DIR/template.html wins. The page compares it with the hash it was rendered from."""
-    path = root / "template.html" if (root / "template.html").exists() else SKILL_DIR / "assets" / "template.html"
-    try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
-    except OSError:
-        return ""
-
-
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def log(msg: str) -> None:
-    print(f"{now()} {msg}", file=sys.stderr, flush=True)
-
-
-class Fail(Exception):
-    def __init__(self, status: int, message: str):
-        super().__init__(message)
-        self.status = status
-
-
-# ---------- state ----------
-
-class State:
-    def __init__(self, root: Path):
-        self.root = root
-
-    def folder(self, name: str, pools: tuple[str, ...] = ("items",)) -> Path:
-        if not FOLDER.match(name) or ".." in name:
-            raise Fail(400, "bad item name")
-        for pool in pools:
-            path = self.root / pool / name
-            if (path / "item.json").is_file():
-                return path
-        raise Fail(404, f"no item {name}")
-
-    def write_json(self, path: Path, doc: dict) -> None:
-        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")  # a reader never sees half a file
-        tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
-        os.replace(tmp, path)
-
-    def feedback(self, item: str, action: str, reason: str) -> None:
-        with (self.root / "feedback.jsonl").open("a") as f:
-            f.write(json.dumps({"item": item, "action": action, "reason": reason, "at": now()}) + "\n")
-
-    @staticmethod
-    def highlights_of(path: Path) -> list:
-        try:
-            doc = json.loads((path / "highlights.json").read_text())
-            found = doc.get("highlights") if isinstance(doc, dict) else None
-            return found if isinstance(found, list) else []
-        except (OSError, ValueError):
-            return []
-
-    def items(self) -> dict:
-        out = {}
-        for pool in ("done", "items"):  # items/ last: it wins over a folder of the same name in done/
-            for p in sorted((self.root / pool).glob("*/item.json")):
-                try:
-                    item = json.loads(p.read_text())
-                except (OSError, ValueError):
-                    continue
-                out[p.parent.name] = {"status": item.get("status"), "highlights": self.highlights_of(p.parent),
-                                      **({"doneAt": item["doneAt"]} if item.get("doneAt") else {})}
-        return {"items": out, "template": template_hash(self.root)}
-
-    def put_highlights(self, name: str, body: dict) -> dict:
-        path = self.folder(name, POOLS)
-        doc = clean_highlights(name, body)
-        before = len(self.highlights_of(path))
-        self.write_json(path / "highlights.json", doc)
-        if len(doc["highlights"]) != before:  # the page saves on every edit; log only when the count moves
-            self.feedback(name, "highlight", f"{len(doc['highlights'])} highlight(s) via page")
-        return {"item": name, "highlights": len(doc["highlights"]), "updatedAt": doc["updatedAt"]}
-
-    def patch_item(self, name: str, body: dict) -> dict:
-        status = body.get("status")
-        if status not in ("done", "archived", "unread"):
-            raise Fail(400, 'status must be "done", "archived" or "unread"')
-        path = self.folder(name, ("items", "done"))
-        if status == "unread":
-            return self.reopen(name, path)
-        item = json.loads((path / "item.json").read_text())
-        # the same rules as ingest's done and remove events
-        if status == "done" and item.get("status") == "archived":
-            raise Fail(409, "the item is archived")
-        if item.get("status") != status:
-            item["status"] = status
-            if status == "done":
-                item["doneAt"] = now()
-            self.write_json(path / "item.json", item)
-            self.feedback(name, "done" if status == "done" else "archive", "marked via page" if status == "done" else "removed via page")
-            log(f"{status:<9} {path.parent.name}/{name}")
-        return {"item": name, "status": status}
-
-    def reopen(self, name: str, path: Path) -> dict:
-        """Back to the queue: what ingest does when a finished page is captured again, and out of done/ if prune moved it there."""
-        item = json.loads((path / "item.json").read_text())
-        if item.get("status") == "archived":
-            raise Fail(409, "the item is archived")
-        if item.get("status") != "done":
-            return {"item": name, "status": item.get("status")}
-        if path.parent.name == "done":
-            for p in (self.root / "items").glob("*/item.json"):
-                try:
-                    if json.loads(p.read_text()).get("url") == item.get("url"):
-                        raise Fail(409, "this page is in the queue already")
-                except (OSError, ValueError):
-                    continue
-            target = self.root / "items" / name
-            if target.exists():
-                raise Fail(409, "this page is in the queue already")
-            path = path.rename(target)
-        item["status"] = "analyzed" if item.get("analysis") else "extracted"
-        item.pop("doneAt", None)
-        item["reopenedAt"] = now()
-        self.write_json(path / "item.json", item)
-        self.feedback(name, "reopen", "put back via page")
-        log(f"reopened  items/{name}")
-        return {"item": name, "status": item["status"]}
-
-    def delete_item(self, name: str) -> dict:
-        path = self.folder(name, POOLS)
-        shutil.rmtree(path)
-        self.feedback(name, "delete", "deleted via page")
-        log(f"deleted   {path.parent.name}/{name}")
-        return {"item": name, "deleted": True}
-
-
-def clean_highlights(name: str, body: dict) -> dict:
-    """Keep the shape the page writes and the renderer reads; drop everything else."""
-    found = body.get("highlights")
-    if not isinstance(found, list) or len(found) > 5000:
-        raise Fail(400, "highlights must be a list")
-    if body.get("item") not in (None, name):
-        raise Fail(400, "item does not match the path")
-    out = []
-    for h in found:
-        if not (isinstance(h, dict) and isinstance(h.get("id"), str) and isinstance(h.get("exact"), str) and 0 < len(h["id"]) <= 64):
-            raise Fail(400, "each highlight needs a string id and exact")
-        keep = {"id": h["id"], "exact": h["exact"]}
-        for k in ("prefix", "suffix", "note", "createdAt"):
-            if isinstance(h.get(k), str):
-                keep[k] = h[k]
-        for k in ("start", "end"):
-            if isinstance(h.get(k), int) and not isinstance(h.get(k), bool):
-                keep[k] = h[k]
-        if h.get("color") in COLORS:
-            keep["color"] = h["color"]
-        out.append(keep)
-    url = body.get("url") if isinstance(body.get("url"), str) else None
-    return {"item": name, **({"url": url} if url else {}), "updatedAt": now(), "highlights": out}
+    print(f"{library_api.now()} {msg}", file=sys.stderr, flush=True)
 
 
 # ---------- HTTP ----------
 
-ROUTES = [
-    ("GET", re.compile(r"^/health$"), lambda s, m, b: {"app": APP, "version": VERSION, "pid": os.getpid(), "stateDir": str(s.root)}),
-    ("GET", re.compile(r"^/items$"), lambda s, m, b: s.items()),
-    ("GET", re.compile(r"^/items/([^/]+)/content$"), lambda s, m, b: {"item": m[1], "markdown": article_text(s.folder(m[1], POOLS))}),
-    ("PUT", re.compile(r"^/items/([^/]+)/highlights$"), lambda s, m, b: s.put_highlights(m[1], b)),
-    ("PATCH", re.compile(r"^/items/([^/]+)$"), lambda s, m, b: s.patch_item(m[1], b)),
-    ("DELETE", re.compile(r"^/items/([^/]+)$"), lambda s, m, b: s.delete_item(m[1])),
-]
-
-
-def make_handler(state: State):
+def make_handler(root: Path):
     class Handler(BaseHTTPRequestHandler):
         server_version = f"{APP}/{VERSION}"
 
@@ -233,7 +57,7 @@ def make_handler(state: State):
             log(f"{self.command} {self.path} {args[1] if len(args) > 1 else ''}")
 
         def reply(self, status: int, doc: dict) -> None:
-            data = json.dumps(doc, ensure_ascii=False).encode()
+            data = json.dumps(doc, ensure_ascii=False).encode("utf-8", "replace")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
@@ -241,32 +65,27 @@ def make_handler(state: State):
             self.wfile.write(data)
 
         def route(self) -> None:
-            path = urllib.parse.unquote(self.path.split("?", 1)[0])
+            path = self.path.split("?", 1)[0]
             try:
-                for method, pattern, fn in ROUTES:
-                    if (m := pattern.match(path)) and method == self.command:
-                        self.reply(200, fn(state, m, self.body() if method in ("PUT", "PATCH") else {}))
+                if path == "/health":
+                    if self.command != "GET":
+                        self.reply(405, {"error": f"{self.command} not allowed on {path}"})
                         return
-                if any(p.match(path) for _, p, _ in ROUTES):
-                    raise Fail(405, f"{self.command} not allowed on {path}")
-                raise Fail(404, f"no route {path}")
-            except Fail as err:
-                self.reply(err.status, {"error": str(err)})
+                    self.reply(200, {"app": APP, "version": VERSION, "pid": os.getpid(), "stateDir": str(root)})
+                    return
+                size = int(self.headers.get("Content-Length") or 0) if self.command in ("PUT", "PATCH") else 0
+                if size > MAX_BODY:
+                    self.reply(413, {"error": "body too large"})
+                    return
+                try:
+                    body = json.loads(self.rfile.read(size) or b"{}")
+                except ValueError:
+                    self.reply(400, {"error": "body is not JSON"})
+                    return
+                self.reply(*library_api.handle(root, self.command, self.path, body))
             except Exception as err:  # noqa: BLE001 - one bad request must not stop the server
                 log(f"error     {self.command} {path}: {err!r}")
                 self.reply(500, {"error": "internal error, see server.log"})
-
-        def body(self) -> dict:
-            size = int(self.headers.get("Content-Length") or 0)
-            if size > MAX_BODY:
-                raise Fail(413, "body too large")
-            try:
-                doc = json.loads(self.rfile.read(size) or b"{}")
-            except ValueError:
-                raise Fail(400, "body is not JSON") from None
-            if not isinstance(doc, dict):
-                raise Fail(400, "body must be a JSON object")
-            return doc
 
         do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = route
 
@@ -275,7 +94,7 @@ def make_handler(state: State):
 
 def serve(root: Path, port: int) -> int:
     try:
-        httpd = HTTPServer((HOST, port), make_handler(State(root)))  # one request at a time: no two writes race
+        httpd = HTTPServer((HOST, port), make_handler(root))  # one request at a time: no two writes race
     except OSError as err:
         print(f"error: cannot listen on {HOST}:{port}: {err}", file=sys.stderr)
         return 3

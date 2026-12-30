@@ -46,20 +46,33 @@ many small sections); else fetch the URL, which may be HTML (same extraction) or
 Failed extractions are retried on later runs by fetching the URL again: at most RETRY_MAX
 attempts, at least RETRY_AFTER_HOURS apart, recorded as `attempts` and `failedAt` on the item.
 After that the item stays `failed` until the reader saves the page again or removes it.
+A page that breaks the extraction itself (a crash, a timeout) stays in inbox/ for the next run; after RETRY_MAX runs
+(counted in ingest-tries.json) it becomes a `failed` item and its event moves to inbox/failed/.
 
 Inbox content is untrusted input. This script parses it; it never executes it.
 
-Exit codes: 0 ran (per-item failures are recorded on the items), 2 bad arguments,
+With `--helper NAME`, or {"helper": "NAME"} in STATE_DIR/ingest.json, pages are fetched and parsed on that helper, a
+sub-agent without any connection (see fetcher.py), and this script takes back only the fields it knows. It never falls
+back to parsing here: when the helper is not usable, the inbox stays as it is for the next run. `--extract` is the
+helper's side: one request as JSON on stdin, {"content": ...} on stdout, no STATE_DIR.
+
+With `--summary` the only output is one JSON object with counts, for an agent that must not read titles or addresses
+from the web; the usual lines go to STATE_DIR/ingest.log.
+
+Exit codes: 0 ran (per-item failures are recorded on the items), 1 unexpected error, 2 bad arguments or no usable helper,
 3 STATE_DIR does not exist or has no inbox/ folder.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
+import os
 import shutil
 import subprocess
 import sys
+import traceback
 import unicodedata
 import urllib.request
 from datetime import datetime, timezone
@@ -70,6 +83,9 @@ import trafilatura
 from lxml import html as lxml_html
 from markdownify import markdownify
 from readability import Document
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fetcher import Helper, HelperDown  # noqa: E402
 
 MIN_WORDS = 80
 FETCH_TIMEOUT = 20
@@ -91,6 +107,13 @@ PDF_TIMEOUT = 900  # the first PDF also installs PyMuPDF (about 250 MB)
 REDO_MIN_GROWTH = 100  # words a re-capture must add (and double) to replace an item's text
 
 
+def write_text(path: Path, text: str) -> None:
+    """Whole or not at all: a crash must not leave half a file. Half an emoji, which UTF-8 cannot hold, becomes "?"."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_bytes(text.encode("utf-8", "replace"))
+    os.replace(tmp, path)
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -104,10 +127,16 @@ def load_events(inbox: Path) -> list[dict]:
             ev = json.loads(path.read_text())
             if not isinstance(ev, dict) or not ev.get("url") or not ev.get("capturedAt"):
                 raise ValueError("missing url or capturedAt")
+            if not re.match(r"\d{4}-\d\d-\d\dT[\d:.]+Z?$", str(ev["capturedAt"]), re.A):
+                raise ValueError("capturedAt is not a UTC time")
+            if not re.match(r"https?://[^/]", str(ev["url"]).strip(), re.I):
+                raise ValueError("url is not a web address")
             ev.setdefault("action", "capture")
             ev.setdefault("source", "unknown")
             if ev["action"] not in ("capture", "remove", "done", "delete"):
                 raise ValueError(f"unknown action {ev['action']!r}")
+            ev["_url"] = canonicalize(ev["url"])
+            ev["_url"].encode()  # half an emoji in an address: not an address
             ev["_path"] = path
             events.append(ev)
         except Exception as e:  # noqa: BLE001
@@ -161,8 +190,9 @@ PLACEHOLDER_TITLES = {"x", "twitter", "home", "post", "youtube", "spotify", "git
 def tidy_title(value: str | None) -> str | None:
     """A tab title, cleaned: no unread counter, no trailing site name, one line, not too long.
     Returns None when nothing useful is left, so a caller can fall back to a better source."""
-    if not value:
+    if not value or not isinstance(value, str):
         return None
+    value = CONTROL.sub("", re.sub(r"\s+", " ", value[:1000]))  # cut first: the patterns below are slow on a very long run of spaces
     t = re.sub(r"\s+", " ", X_SUFFIX.sub("", UNREAD_COUNT.sub("", value)).strip())
     if t.lower().strip(" .!") in PLACEHOLDER_TITLES:
         return None
@@ -440,6 +470,13 @@ def youtube_description(html: str, url: str) -> str | None:
         return None
 
 
+def absolute(base: str, link: str | None) -> str | None:
+    try:
+        return urljoin(base, link) if link else None  # "//cdn.host/x.jpg" is common in og:image
+    except ValueError:
+        return None
+
+
 ARTICLE_TYPES = {"article", "newsarticle", "blogposting", "report", "scholarlyarticle", "techarticle"}
 
 
@@ -490,7 +527,7 @@ def media(html: str, url: str) -> dict | None:
         "published": published[:10] if published and re.match(r"\d{4}-\d{2}-\d{2}", published) else None,
         "kind": kind,
         "durationSeconds": first(*(parse_duration(v) for v in meta("music:duration", "duration", "og:video:duration", "video:duration") + [n.get("duration") for n in ld])),
-        "image": first(*meta("og:image")),
+        "image": absolute(url, first(*meta("og:image"))),
         "links": links or None,
         "transcriptUrl": transcript_url(all_links),
         "words": len(description.split()),
@@ -597,6 +634,85 @@ def acquire(url: str, events: list[dict]) -> dict | None:
     return None
 
 
+def recapture(url: str, events: list[dict]) -> dict | None:
+    """Only what the browser sent, newest first: for an item that has text already."""
+    return next((c for e in reversed(events) if e.get("html") and (c := media(e["html"], url) or extract(e["html"], url, "capture"))), None)
+
+
+# ---------- where pages are parsed: here, or on a helper ----------
+
+OPS = {"acquire": acquire, "recapture": recapture, "fetch": lambda url, _: fetch_and_extract(url)}
+CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff\U000e0000-\U000e007f]")  # invisible, or reorders what the reader sees
+LINE_FIELDS = {"title": 300, "author": 200, "published": 40}
+TEXT_FIELDS = {"markdown": 4_000_000, "transcript": 4_000_000}
+COUNT_FIELDS = ("words", "images", "pages", "durationSeconds", "transcriptWords")
+SOURCES = {"capture", "fetch", "fetch-pdf", "metadata", "capture-text"}
+
+
+def web_url(value) -> str | None:
+    return value if isinstance(value, str) and len(value) <= 4000 and re.match(r"https?://[^/\s]\S*$", value, re.I) else None
+
+
+def clean_content(raw) -> dict | None:
+    """The fields an extraction may set on an item, each in its own shape; everything else is dropped. None when there is no text."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("markdown"), str) or raw.get("extractedBy") not in SOURCES:
+        return None
+    out = {}
+    for k, limit in LINE_FIELDS.items():
+        if isinstance(raw.get(k), str) and (v := re.sub(r"\s+", " ", CONTROL.sub("", raw[k])).strip()):
+            out[k] = v[:limit]
+    for k, limit in TEXT_FIELDS.items():
+        if isinstance(raw.get(k), str):
+            out[k] = CONTROL.sub("", raw[k].replace("\r\n", "\n").replace("\r", "\n"))[:limit]
+    for k in COUNT_FIELDS:
+        if isinstance(raw.get(k), int) and not isinstance(raw[k], bool) and 0 <= raw[k] < 10**9:
+            out[k] = raw[k]
+    for k in ("image", "transcriptUrl"):
+        if v := web_url(raw.get(k)):
+            out[k] = v
+    if isinstance(raw.get("links"), list) and (links := [u for u in raw["links"][:200] if web_url(u)]):
+        out["links"] = links
+    if raw.get("kind") in ("video", "audio"):
+        out["kind"] = raw["kind"]
+    return {**out, "words": out.get("words", 0), "extractedBy": raw["extractedBy"], "extractedAt": now()}
+
+
+class Pages:
+    """Parses pages here, or on the helper when one is named."""
+
+    def __init__(self, helper: str | None):
+        self.name, self.helper = helper, None
+
+    def ready(self) -> None:
+        """Brings the helper to the state we accept. Raises HelperDown."""
+        if self.name and not self.helper:
+            self.helper = Helper(self.name)
+            self.check()  # so that a later failure is the page's doing, also when it breaks the helper for the rest of the run
+
+    def check(self) -> None:
+        """Does the helper handle a plain page? Raises HelperDown when not."""
+        if not self.helper:
+            return
+        sample = "<html><body><article><h1>Check</h1>" + "<p>The helper reads this plain paragraph to show that it works, and nothing else.</p>" * 12 + "</article></body></html>"
+        try:
+            if self.helper.call({"op": "recapture", "url": "https://example.com/", "events": [{"html": sample}]})["content"]:
+                return
+        except RuntimeError:
+            pass
+        raise HelperDown("it fails on a plain page too, see read-later/last-error.log on it")
+
+    def run(self, op: str, url: str, events: list[dict]) -> dict | None:
+        events = [{k: e[k] for k in ("html", "text", "title") if isinstance(e.get(k), str)} for e in events]
+        if not self.name:
+            return clean_content(OPS[op](url, events))
+        self.ready()
+        raw = self.helper.call({"op": op, "url": url, "events": events})["content"]
+        content = clean_content(raw)
+        if raw is not None and content is None:  # not "no article": a wrong answer, so the capture must stay
+            raise RuntimeError("the helper's answer does not have the right shape")
+        return content
+
+
 # ---------- store ----------
 
 CAPTURE_KEEP = ("source", "note", "selectedText", "recommendedBy", "sourceRef")
@@ -623,6 +739,19 @@ class Store:
             return None
         return folder, json.loads((self.items / folder / "item.json").read_text())
 
+    def reread(self, canonical: str) -> tuple[str, dict] | None:
+        try:
+            return self.get(canonical)
+        except (OSError, ValueError):
+            return None
+
+    def set_aside(self, evs: list[dict]) -> None:
+        """Moves events to inbox/failed/: out of the way, and the page the browser sent is not lost."""
+        (self.inbox / "failed").mkdir(exist_ok=True)
+        for e in evs:
+            if e["_path"].exists():
+                e["_path"].replace(self.inbox / "failed" / e["_path"].name)
+
     def new_folder(self, captured_at: str, title: str | None, canonical: str) -> str:
         base = folder_name(captured_at, title, canonical)
         folder, n = base, 2
@@ -634,12 +763,12 @@ class Store:
         d = self.items / folder
         d.mkdir(parents=True, exist_ok=True)
         if transcript := item.pop("transcript", None):
-            (d / "transcript.md").write_text(f"---\nsource: {json.dumps(item.get('transcriptUrl'))}\n---\n\n{transcript}\n")
+            write_text(d / "transcript.md", f"---\nsource: {json.dumps(item.get('transcriptUrl'))}\n---\n\n{transcript}\n")
         if markdown is not None:
             fm = {k: item.get(k) for k in ("title", "url", "author", "published")}
             front = "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in fm.items() if v is not None)
-            (d / "content.md").write_text(f"---\n{front}\n---\n\n{markdown}\n")
-        (d / "item.json").write_text(json.dumps(item, indent=2, ensure_ascii=False) + "\n")
+            write_text(d / "content.md", f"---\n{front}\n---\n\n{markdown}\n")
+        write_text(d / "item.json", json.dumps(item, indent=2, ensure_ascii=False) + "\n")
         self.by_url[item["url"]] = folder
 
     def feedback(self, line: dict) -> None:
@@ -684,7 +813,7 @@ def apply_done(store: Store, events: list[dict]) -> list[dict]:
         if ev["action"] != "done":
             rest.append(ev)
             continue
-        canonical = canonicalize(ev["url"])
+        canonical = ev["_url"]
         found = store.get(canonical)
         if found and found[1]["status"] not in ("archived",):
             folder, item = found
@@ -707,7 +836,7 @@ def apply_removals(store: Store, events: list[dict]) -> dict[str, list[dict]]:
     """
     groups: dict[str, list[dict]] = {}
     for ev in events:
-        groups.setdefault(canonicalize(ev["url"]), []).append(ev)
+        groups.setdefault(ev["_url"], []).append(ev)
     survivors: dict[str, list[dict]] = {}
     for canonical, group in groups.items():
         group.sort(key=lambda e: (e["capturedAt"], e["action"] == "capture"))  # remove/delete sort first on a tie
@@ -742,13 +871,21 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         prog="ingest.py",
         description="Drain the read-later inbox: canonicalize, dedupe, extract each page to Markdown, save under items/.",
         epilog="Examples:\n  uv run scripts/ingest.py ~/work/read-later\n  uv run scripts/ingest.py --dry-run ~/work/read-later\n\n"
-        "Exit codes: 0 ran, 2 bad arguments, 3 STATE_DIR missing or without inbox/.",
+        "Exit codes: 0 ran, 1 unexpected error, 2 bad arguments or no usable helper, 3 STATE_DIR missing or without inbox/.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    ap.add_argument("state_dir", metavar="STATE_DIR", help="folder holding inbox/ and items/, e.g. ~/work/read-later")
+    ap.add_argument("state_dir", metavar="STATE_DIR", nargs="?", help="folder holding inbox/ and items/, e.g. ~/work/read-later")
     ap.add_argument("--dry-run", action="store_true", help="list what would happen; write and delete nothing")
     ap.add_argument("--json", action="store_true", help="one JSON object per item on stdout instead of text lines")
-    return ap.parse_args(argv)
+    ap.add_argument("--summary", action="store_true", help="print only counts, as one JSON object; the lines go to STATE_DIR/ingest.log")
+    ap.add_argument("--helper", metavar="NAME", help="fetch and parse pages on this sub-agent, not here (default: `helper` in STATE_DIR/ingest.json, else here)")
+    ap.add_argument("--extract", action="store_true", help="the helper's side: one JSON request on stdin, one JSON answer on stdout")
+    args = ap.parse_args(argv)
+    if bool(args.state_dir) == args.extract:
+        ap.error("STATE_DIR is required" if not args.extract else "--extract takes no STATE_DIR")
+    if args.helper is not None and not args.helper.strip():
+        ap.error("--helper needs a name")
+    return args
 
 
 def has_highlights(folder: Path) -> bool:
@@ -779,47 +916,71 @@ def settle_title(item: dict, evs: list[dict], markdown: str | None) -> str | Non
     return tidy_title(item.get("title")) or first_title(evs) or derived_title(item["url"], markdown, item.get("author")) or item.get("title")
 
 
-def process(store: Store, canonical: str, evs: list[dict], args: argparse.Namespace, ok: int, failed: int) -> tuple[int, int]:
+def add_captures(item: dict, evs: list[dict], was: str | None) -> bool:
+    """Records the captures on the item. True when this puts a finished or archived item back in the queue; `was` is its
+    status when the run opened it, so a click made since then stays."""
+    item["captures"] = item.get("captures", []) + [capture_record(e) for e in evs]
+    item["mustRead"] = item.get("mustRead") is True or any(e.get("mustRead") is True for e in evs)
+    item.pop("captureFailed", None)
+    if item["status"] not in ("done", "archived") or item["status"] != was:
+        return False
+    item["status"] = "analyzed" if item.get("analysis") else "extracted"
+    item.pop("doneAt", None)
+    item["reopenedAt"] = now()  # rank counts a news item's age from here
+    return True
+
+
+def process(store: Store, pages: Pages, canonical: str, evs: list[dict], args: argparse.Namespace, ok: int, failed: int) -> tuple[int, int]:
     """One URL's captures → one item folder; deletes the inbox files it consumed. Raises on a bad page so main() can report it and move on."""
     found = store.get(canonical)
-    item = found[1] if found else {"url": canonical, "title": first_title(evs), "status": "captured", "mustRead": False, "captures": []}
     if found or len(evs) > 1:
         print(f"merged    {len(evs)} capture(s) into {'existing' if found else 'new'} item  {canonical}", file=sys.stderr)
-    item["captures"] += [capture_record(e) for e in evs]
-    item["mustRead"] = item["mustRead"] or any(e.get("mustRead") for e in evs)
-    if item["status"] == "done":  # a fresh capture of a finished item puts it back in the queue
-        item["status"] = "analyzed" if item.get("analysis") else "extracted"
-        item.pop("doneAt", None)
-        item["reopenedAt"] = now()  # rank counts a news item's age from here
-        store.feedback({"item": found[0], "action": "reopen", "reason": f"captured again via {evs[-1].get('source', '?')}", "at": now()})
-        print(f"reopened  items/{found[0]}", file=sys.stderr)
-    markdown = None
-    if not found or not (store.items / found[0] / "content.md").exists():
-        if content := acquire(canonical, evs):
+    html = any(e.get("html") for e in evs)
+    op = "acquire" if not found or not (store.items / found[0] / "content.md").exists() else "recapture" if html and not has_highlights(store.items / found[0]) else None
+    was = found[1]["status"] if found else None
+    content = pages.run(op, canonical, evs) if op else None
+    if found and not (found := store.reread(canonical)):  # that took a while: the reader may have finished, highlighted or deleted the item since
+        store.by_url.pop(canonical)
+        if store.find_anywhere(canonical):
+            raise RuntimeError("its item moved while it was fetched")  # by prune: the next run sees where to
+        print(f"dropped   {canonical}  deleted while it was fetched", file=sys.stderr)
+        for e in evs:
+            e["_path"].unlink(missing_ok=True)
+        return ok, failed
+    item = found[1] if found else {"url": canonical, "title": first_title(evs), "status": "captured"}
+    reopened = add_captures(item, evs, was)
+    finished = item["status"] in ("done", "archived")  # set by the reader: new text does not change it
+    markdown, keep_events = None, False
+    if op == "acquire":
+        if content:
             markdown = content.pop("markdown")
-            item.update({k: v for k, v in content.items() if v is not None}, status="extracted")
+            item.update({k: v for k, v in content.items() if v is not None}, status=item["status"] if finished else "extracted")
             item.pop("failure", None)
             ok += 1
         else:
-            item.update(status="failed", failure=f"no source yielded at least {MIN_WORDS} words", attempts=item.get("attempts", 0) + 1, failedAt=now())
+            item.update(status=item["status"] if finished else "failed", failure=f"no source yielded at least {MIN_WORDS} words", attempts=item.get("attempts", 0) + 1, failedAt=now())
             failed += 1
-    elif any(e.get("html") for e in evs) and not has_highlights(store.items / found[0]):
+            keep_events = html  # what the browser sent cannot be fetched again
+    elif content and not has_highlights(store.items / found[0]) and (why := redo_reason(item, content)):
         # The item has text already and the browser sent HTML again: extract from it and keep the better of the two.
         # Better = clearly more text (a paywalled fetch replaced by the logged-in page), or the analyzer had judged the
         # old text not-an-article. Highlights anchor to the old text, so an item with highlights is never replaced.
-        fresh = next((c for e in reversed(evs) if e.get("html") and (c := media(e["html"], canonical) or extract(e["html"], canonical, "capture"))), None)
-        if fresh and (why := redo_reason(item, fresh)):
-            markdown = fresh.pop("markdown")
-            for k in ("analysis", "analysisError", "failure", "kind", "durationSeconds", "image", "links", "transcriptUrl", "transcriptWords"):
-                item.pop(k, None)
-            (store.items / found[0] / "transcript.md").unlink(missing_ok=True)
-            item.update({k: v for k, v in fresh.items() if v is not None}, status="extracted")
-            store.feedback({"item": found[0], "action": "re-extract", "reason": f"{why}; captured again with HTML via {evs[-1].get('source', '?')}", "at": now()})
-            print(f"redo      items/{found[0]}  {why}", file=sys.stderr)
-            ok += 1
+        markdown = content.pop("markdown")
+        for k in ("analysis", "analysisError", "failure", "kind", "durationSeconds", "image", "links", "transcriptUrl", "transcriptWords"):
+            item.pop(k, None)
+        (store.items / found[0] / "transcript.md").unlink(missing_ok=True)
+        item.update({k: v for k, v in content.items() if v is not None}, status=item["status"] if finished else "extracted")
+        store.feedback({"item": found[0], "action": "re-extract", "reason": f"{why}; captured again with HTML via {evs[-1].get('source', '?')}", "at": now()})
+        print(f"redo      items/{found[0]}  {why}", file=sys.stderr)
+        ok += 1
     item["title"] = settle_title(item, evs, markdown if markdown is not None else stored_markdown(store, found))
     folder = found[0] if found else store.new_folder(evs[0]["capturedAt"], item.get("title"), canonical)
     store.save(folder, item, markdown)
+    if reopened:
+        store.feedback({"item": folder, "action": "reopen", "reason": f"captured again via {evs[-1].get('source', '?')}", "at": now()})
+        print(f"reopened  items/{folder}", file=sys.stderr)
+    if keep_events:
+        store.set_aside(evs)
     for e in evs:
         e["_path"].unlink(missing_ok=True)
     if args.json:
@@ -829,37 +990,137 @@ def process(store: Store, canonical: str, evs: list[dict], args: argparse.Namesp
     return ok, failed
 
 
+def give_up(store: Store, canonical: str, evs: list[dict]) -> None:
+    """A page that broke every try: shown to the reader as failed; what the browser sent goes to inbox/failed/."""
+    try:
+        why = f"the page broke the extraction {RETRY_MAX} times"
+        if found := store.reread(canonical):
+            folder, item = found
+            add_captures(item, evs, item["status"])
+            item["captureFailed"] = {"at": now(), "message": why}  # the item keeps the text it has; rank lists it under attention
+        else:
+            item = {"url": canonical, "title": first_title(evs) or canonical, "status": "failed", "failure": why, "attempts": RETRY_MAX, "failedAt": now()}
+            add_captures(item, evs, None)
+            folder = store.new_folder(evs[0]["capturedAt"], item["title"], canonical)
+        store.save(folder, item)
+        print(f"given up  items/{folder}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 - it must leave the inbox whatever happens
+        print(f"error     {canonical}: {type(e).__name__}: {e}", file=sys.stderr)
+    store.set_aside(evs)
+
+
+def read_tries(path: Path) -> dict:
+    try:
+        doc = json.loads(path.read_text())
+        return {k: v for k, v in doc.items() if isinstance(v, int)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def read_config(root: Path) -> dict:
+    path = root / "ingest.json"
+    doc = json.loads(path.read_text()) if path.exists() else {}
+    if not isinstance(doc, dict) or set(doc) - {"helper"} or ("helper" in doc and not (isinstance(doc["helper"], str) and doc["helper"].strip())):
+        raise ValueError(f'{path} must be a JSON object with at most one key, "helper": a name')
+    return doc
+
+
+def answer_request() -> int:
+    """The helper's side of fetcher.py."""
+    req = json.loads(sys.stdin.buffer.read())
+    with contextlib.redirect_stdout(sys.stderr):  # stdout carries the answer only, whatever a library prints
+        content = OPS[req["op"]](req["url"], req["events"])
+    print(json.dumps({"content": content}))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
+    if args.extract:
+        return answer_request()
     root = Path(args.state_dir).expanduser().resolve()
     if not (root / "inbox").is_dir():
         print(f"error: {root} has no inbox/ folder. Is this the state dir the extension uploads to?", file=sys.stderr)
         return 3
+    try:
+        args.helper = args.helper or read_config(root).get("helper")  # a broken file must not mean "parse here"
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    if not args.summary:
+        return ingest(root, args)[0]
+    with (root / "ingest.log").open("w", encoding="utf-8", errors="replace") as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+        try:
+            code, counts = ingest(root, args)
+        except Exception:  # noqa: BLE001 - the message can carry text from a page
+            traceback.print_exc()
+            code, counts = 1, {"error": "ingest stopped; the reason is in ingest.log, for the reader"}
+    print(json.dumps(counts))
+    return code
+
+
+def ingest(root: Path, args: argparse.Namespace) -> tuple[int, dict]:
     store = Store(root)
+    pages = Pages(args.helper)
     events = load_events(store.inbox)
     if args.dry_run:
         for ev in events:
-            print(json.dumps({"id": ev.get("id", ev["_path"].stem), "action": ev["action"], "url": canonicalize(ev["url"]), "hasHtml": bool(ev.get("html"))}))
+            print(json.dumps({"id": ev.get("id", ev["_path"].stem), "action": ev["action"], "url": ev["_url"], "hasHtml": bool(ev.get("html"))}))
         print(f"dry run: {len(events)} event(s), nothing written", file=sys.stderr)
-        return 0
+        return 0, {"events": len(events)}
 
-    ok = failed = 0
-    for canonical, evs in apply_removals(store, apply_done(store, events)).items():
-        try:
-            ok, failed = process(store, canonical, evs, args, ok, failed)
-        except Exception as e:  # noqa: BLE001
-            print(f"error     {canonical}: {type(e).__name__}: {e}; its inbox file(s) stay for the next run", file=sys.stderr)
-    retried = retry_failed(store, args.json)
+    ok = failed = errors = 0
+    tries_file = root / "ingest-tries.json"
+    tries = read_tries(tries_file)
+    save_tries = lambda: write_text(tries_file, json.dumps(tries, indent=2) + "\n")
+    down = None
+    captures = apply_removals(store, apply_done(store, events))
+    try:
+        pages.ready()  # before any item changes, so a helper that is down costs nothing
+        # A page that took an earlier run down goes last, so it cannot keep the others waiting.
+        for canonical, evs in sorted(captures.items(), key=lambda kv: tries.get(kv[0], 0)):
+            if tries.get(canonical, 0) >= RETRY_MAX:
+                errors += 1
+                give_up(store, canonical, evs)
+                del tries[canonical]
+                save_tries()
+                continue
+            tries[canonical] = tries.get(canonical, 0) + 1  # on disk before the page is opened: this run may not live to count it
+            save_tries()
+            try:
+                ok, failed = process(store, pages, canonical, evs, args, ok, failed)
+                del tries[canonical]
+            except HelperDown:
+                raise
+            except Exception as e:  # noqa: BLE001
+                errors += 1
+                print(f"error     {canonical}: {type(e).__name__}: {e}; its inbox file(s) stay for the next run", file=sys.stderr)
+                if tries[canonical] >= RETRY_MAX:
+                    give_up(store, canonical, evs)
+                    del tries[canonical]
+                pages.check()  # broken by this page: stop here, the others wait for the next run
+            finally:
+                save_tries()
+        retried = retry_failed(store, pages, args.json)
+    except HelperDown as e:
+        down, retried = str(e), 0
+        print(f"error: helper {pages.name}: {down}. Pages were not parsed here; the inbox stays for the next run.", file=sys.stderr)
     print(f"done: {ok} extracted, {failed} failed" + (f", {retried} recovered on retry" if retried else ""), file=sys.stderr)
-    return 0
+    return 2 if down else 0, {"extracted": ok, "failed": failed, "errors": errors, "recovered": retried, "waiting": len(list(store.inbox.glob("*.json"))), "parsedOn": pages.name or "this agent", **({"error": down} if down else {})}
 
 
-def retry_failed(store: Store, as_json: bool) -> int:
+def retry_failed(store: Store, pages: Pages, as_json: bool) -> int:
     """Fetch failed items again, bounded. Returns how many recovered."""
     recovered = 0
     cutoff = datetime.now(timezone.utc).timestamp() - RETRY_AFTER_HOURS * 3600
+    failed = []
     for p in sorted(store.items.glob("*/item.json")):
-        item = json.loads(p.read_text())
+        try:
+            item = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue  # Store has said so
+        failed.append((item.get("attempts", 1), p, item))
+    for _, p, item in sorted(failed, key=lambda f: f[0]):  # a page that took an earlier run down goes last
         if item.get("status") != "failed" or item.get("attempts", 1) >= RETRY_MAX:
             continue
         last = item.get("failedAt")
@@ -869,19 +1130,34 @@ def retry_failed(store: Store, as_json: bool) -> int:
         except ValueError:
             pass
         folder = p.parent.name
-        if content := fetch_and_extract(item["url"]):
+        item["attempts"] = item.get("attempts", 1) + 1
+        item["failedAt"] = now()
+        store.save(folder, item)  # before the page is opened: this run may not live to count it
+        try:
+            content = pages.run("fetch", item["url"], [])
+        except HelperDown:
+            raise
+        except Exception as e:  # noqa: BLE001 - one bad page must not stop the others
+            print(f"error     {item['url']}: {type(e).__name__}: {e}", file=sys.stderr)
+            pages.check()
+            content = None
+        try:
+            item = json.loads(p.read_text())  # the reader may have archived or deleted it meanwhile
+        except (OSError, ValueError):
+            continue
+        if item.get("status") != "failed":
+            continue
+        if content:
             markdown = content.pop("markdown")
             item.update({k: v for k, v in content.items() if v is not None}, status="extracted")
             item["title"] = settle_title(item, [], markdown)
+            tried = item["attempts"]
             for k in ("failure", "attempts", "failedAt"):
                 item.pop(k, None)
             store.save(folder, item, markdown)
             recovered += 1
-            print(f"retried   items/{folder}  extracted on attempt {item.get('attempts', 0) + 1}", file=sys.stderr)
+            print(f"retried   items/{folder}  extracted on attempt {tried}", file=sys.stderr)
         else:
-            item["attempts"] = item.get("attempts", 1) + 1
-            item["failedAt"] = now()
-            store.save(folder, item)
             print(f"retried   items/{folder}  still failing ({item['attempts']}/{RETRY_MAX})", file=sys.stderr)
         if as_json:
             print(json.dumps({"item": f"items/{folder}", "status": item["status"], "title": item.get("title"), "failure": item.get("failure"), "attempts": item.get("attempts")}))

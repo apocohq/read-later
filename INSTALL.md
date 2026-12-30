@@ -52,6 +52,15 @@ If you are the agent reading this, do these in order and report at the end. Do n
 
    Also give the owner your own agent id, from `$PLATFORM_MCP_URL` (`…/api/agents/<id>/mcp`), so they can pick you in the extension. Then: turning on *Interactive artifacts* (section 0), building the extension in their browser (section C), any missing grant you found in step 2, the harness switch from step 8 if it was needed, and the three section E commands if you prepared that. Do not ask them for a folder, a file, a package or a schedule: those are yours, and you did them. Do not run analyze, rank or deliver now; there is nothing to process, and the first refresh does it. Topic weights need no owner either: the reweigh sets them from the reader's context on every run, and the owner can overrule any weight in `topics.md` whenever they like.
 
+### On an agent that already does other work
+
+read-later can live on an agent with mail, chat or code access, but then nothing from the web may reach that agent's own model or shell. Two things change:
+
+- Make the fetch helper and name it: `{"helper": "<agent>-library-fetcher"}` in `~/work/read-later/ingest.json`, and a free name for the analysis helper, `{"helper": "<agent>-library-analyst", "connection": "<name>"}`, in `analyze.json`. The first ingest, also with an empty inbox, makes the fetch helper and stops with the owner's one command (`dam network apply-preset <helper id> --preset all --yes`); run it, then ingest again.
+- In the schedule tasks, run ingest with `--helper <agent>-library-fetcher --summary` (the flag, so that a lost `ingest.json` can never mean "parse here"), and analyze, rank and prune with `--summary`, so the agent sees counts and short topic labels only.
+
+If that agent has an interactive artifact of its own, serve the library from it (`read-later-deliver`, Server) instead of running `server.py`: DAM relays only one port.
+
 ## B. From the CLI
 
 The same steps, run from a machine where the DAM CLI is logged in.
