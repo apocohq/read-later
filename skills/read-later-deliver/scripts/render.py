@@ -62,7 +62,7 @@ def library(root: Path) -> dict:
     items += [entry(root, e, "read") for e in finished(root)]
     ids = {t["id"] for t in known}
     for i in items:
-        i["topics"] = [t for t in i["topics"] if t in ids]  # a topic the reader dropped is no topic
+        i["topics"] = [t for t in i["topics"] if isinstance(t, str) and t in ids]  # a topic the reader dropped is no topic
     return {"generatedAt": queue.get("generatedAt"), "items": items,
             "attention": [a for a in queue.get("attention", []) if isinstance(a, dict) and a.get("url")],
             "topics": [{**t, "count": sum(t["id"] in i["topics"] for i in items if i["bucket"] != "read")} for t in known]}
@@ -127,7 +127,7 @@ def entry(root: Path, e: dict, bucket: str) -> dict:
         "transcript": bool(item.get("transcriptWords")),
         "mustRead": bool(item.get("mustRead")),
         "contentType": a.get("contentType"),
-        "topics": match.get("topics") or [],
+        "topics": match["topics"] if isinstance(match.get("topics"), list) else [],
         "by": a.get("by"),
         "about": a.get("about"),
         "ownProduct": a.get("ownProduct") is True,
@@ -227,8 +227,8 @@ def main(argv: list[str]) -> int:
     template_path, template = page(root)
     data = {**library(root), "template": template_hash(template)}  # the server reports its own; a mismatch says republish
     items = data["items"]
-    if "data/library.json" not in template:
-        print(f"error: {template_path} does not read the page data data/library.json; it is a copy of an older template. Redo its changes on {SKILL_DIR / 'assets' / 'template.html'}", file=sys.stderr)
+    if "data/library.json" not in template or "t.label" in template:  # t.label: the topics before 2026-12-31
+        print(f"error: {template_path} is a copy of an older template and does not fit the page data. Redo its changes on {SKILL_DIR / 'assets' / 'template.html'}", file=sys.stderr)
         return 2
     (root / "queue.html").write_text(template)
     (root / "library.json").write_text(json.dumps(data, ensure_ascii=False) + "\n")

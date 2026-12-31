@@ -104,6 +104,8 @@ The same script then adds `match`, what the article is to this reader. `for` and
 }
 ```
 
+A failed match leaves `matchError: {at, message, runs, tries}`; after three `tries` alone it waits for `--force`. A horizon that is no longer in `focus.md` is removed.
+
 Before version 8 the analysis had `category` and `topics` of its own; nothing reads them now.
 
 A failed analysis leaves `status` unchanged and adds `analysisError: {at, message}`; the next run retries it.

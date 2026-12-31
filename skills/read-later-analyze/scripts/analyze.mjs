@@ -59,7 +59,7 @@ const MATCH_VERSION = "1"; // redoes every match; a match costs little
 // Version 8 added the authors, companies and people, for every kind.
 const REDO_KINDS = ["article", "video", "audio"];
 const MAX_CONSECUTIVE_FAILURES = 3; // then the model connection is treated as down and the run stops
-const MAX_INVALID = 3; // runs in which an article got no usable answer; then it waits for --force
+const MAX_INVALID = 3; // runs in which an article got no usable analysis, or no match; then it waits for --force
 const HORIZONS = { now: "Now", next: "Next", long: "Long term" }; // the headings of focus.md
 const BATCH = 12; // items matched in one session
 const MAX_FOCUS = 8000; // characters of one focus.md section
@@ -105,6 +105,7 @@ const print = (s) => (logFile ? appendFileSync(logFile, s + "\n") : console.log(
 
 // ---------- the reader: topics.json and focus.md ----------
 
+const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const hash = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 12);
 
 function loadTopics(stateDir) {
@@ -116,7 +117,7 @@ function loadTopics(stateDir) {
   let list;
   try { list = readJson(path).topics; } catch { /* said below */ }
   const text = (v, max) => typeof v === "string" && v.length <= max;
-  if (!Array.isArray(list) || list.some((t) => !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(t?.id ?? "") || t.id.length > 60 || !text(t.name, 100) || !t.name || !text(t.about ?? "", 1000))) fail(`${path} is not {"topics": [{"id", "name", "about"?, "learning"?}]}`, 3);
+  if (!Array.isArray(list) || list.some((t) => typeof t?.id !== "string" || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(t.id) || ["all", "none"].includes(t.id) || t.id.length > 60 || !text(t.name, 100) || !t.name || !text(t.about ?? "", 1000))) fail(`${path} is not {"topics": [{"id", "name", "about"?, "learning"?}]}`, 3);
   if (new Set(list.map((t) => t.id)).size !== list.length) fail(`${path} has the same id twice`, 3);
   return list.map((t) => ({ id: t.id, name: t.name, about: t.about ?? "", learning: t.learning === true }));
 }
@@ -128,11 +129,12 @@ function loadReader(stateDir, prompt) {
   const parts = {};
   if (topics.length) parts.topics = topics.map((t) => `- ${t.id}: ${t.name}.${t.about ? ` ${t.about}` : ""}`).join("\n");
   for (const [key, heading] of Object.entries(HORIZONS)) {
-    const text = focus.match(new RegExp(`^## ${heading}[ \\t]*\\r?\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m"))?.[1].trim().slice(0, MAX_FOCUS);
+    const text = focus.match(new RegExp(`^## ${heading}[ \\t]*\\r?\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "mi"))?.[1].trim().slice(0, MAX_FOCUS);
     const learning = key === "now" ? topics.filter((t) => t.learning).map((t) => t.name).join(", ") : "";
     if (text || learning) parts[key] = [text, learning && `Learning now: ${learning}.`].filter(Boolean).join("\n\n");
   }
-  return { ids: topics.map((t) => t.id), parts, keys: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, hash(MATCH_VERSION, prompt, k, v)])) };
+  const key = (k, v) => hash(MATCH_VERSION, prompt, k, k === "topics" ? v.split("\n").sort() : v); // a new order is not a new list
+  return { ids: topics.map((t) => t.id), parts, keys: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, key(k, v)])) };
 }
 
 // ---------- prompt + schema ----------
@@ -188,7 +190,7 @@ function listMatches(stateDir, reader, force) {
       const dir = join(root, folder);
       let item;
       try { item = readJson(join(dir, "item.json")); } catch { continue; }
-      if (!item.analysis?.tldr || item.status === "archived") continue;
+      if (!item.analysis?.tldr || item.status === "archived" || (!force && item.matchError?.tries >= MAX_INVALID)) continue;
       const parts = Object.keys(reader.parts).filter((p) => (p === "topics" || (pool === "items" && item.status !== "done")) && (force || (p === "topics" ? item.match?.topicsFor : item.match?.[p]?.for) !== reader.keys[p]));
       if (parts.length) out.push({ folder, pool, dir, item, parts });
     }
@@ -474,6 +476,7 @@ async function analyzeAll(opts, prompts, ready) {
         item.analysis = { version: ANALYSIS_VERSION, at: now(), model: helper.model, connection: helper.connection, ...result };
         delete item.analysisError;
         delete item.match; // it was made from the old analysis
+        delete item.matchError;
       });
       if (!kept) return void print(`dropped   items/${it.folder}  the item changed or went away meanwhile`);
       const line = { item: `items/${it.folder}`, status: "analyzed", contentType: result.contentType, hardWon: result.hardWon.score, grounded: result.grounded.score, seconds: Math.round((Date.now() - started) / 1000) };
@@ -491,21 +494,38 @@ async function analyzeAll(opts, prompts, ready) {
   return { analyzed: ok, failed, left, ...(tripped ? { connectionUnavailable: true } : {}) };
 }
 
+// A horizon that left focus.md no longer counts, or old and new articles would be ranked on different scales.
+function dropHorizons(stateDir, reader) {
+  const gone = Object.keys(HORIZONS).filter((h) => !reader.parts[h]);
+  for (const folder of readdirSync(join(stateDir, "items"))) {
+    const dir = join(stateDir, "items", folder);
+    let item;
+    try { item = readJson(join(dir, "item.json")); } catch { continue; }
+    if (isObject(item.match) && gone.some((h) => item.match[h])) update({ dir, item }, (now) => { for (const h of gone) delete now.match?.[h]; });
+  }
+}
+
 async function matchAll(opts, prompt, reader, ready) {
+  if (!opts.dryRun) dropHorizons(opts.stateDir, reader);
   const items = listMatches(opts.stateDir, reader, opts.force);
-  const groups = new Map(); // one session judges the same parts for all its items
-  for (const it of items) groups.set(it.parts.join(), [...(groups.get(it.parts.join()) ?? []), it]);
-  const batches = [...groups.values()].flatMap((g) => Array.from({ length: Math.ceil(g.length / BATCH) }, (_, i) => g.slice(i * BATCH, (i + 1) * BATCH)));
+  // One session judges the same parts for all its items. What failed before goes last and in ever smaller sessions, so an
+  // article the model cannot answer about ends up alone and holds up nobody else.
+  const sizeFor = (it) => Math.max(1, Math.floor(BATCH / 4 ** (it.item.matchError?.runs ?? 0)));
+  const groups = new Map();
+  for (const it of items) { const key = `${sizeFor(it)}|${it.parts}`; groups.set(key, [...(groups.get(key) ?? []), it]); }
+  const batches = [...groups.values()].flatMap((g) => Array.from({ length: Math.ceil(g.length / sizeFor(g[0])) }, (_, i) => g.slice(i * sizeFor(g[0]), (i + 1) * sizeFor(g[0])))).sort((a, b) => sizeFor(b[0]) - sizeFor(a[0]));
   const promptFor = (batch) => { const schema = matchSchema(reader, batch[0].parts, batch.length); return [buildMatchPrompt(batch, batch[0].parts, reader, prompt, schema), schema]; };
   if (opts.dryRun) {
     log(`dry run: ${items.length} item(s) would be matched in ${batches.length} session(s)${batches.length ? "; first prompt follows\n" : ""}`);
     if (batches.length) log(promptFor(batches[0])[0]);
     return { wouldMatch: items.length };
   }
-  if (!items.length) { log("nothing to match: topics and focus are as they were"); return { matched: 0, matchFailed: 0 }; }
+  const horizons = Object.keys(HORIZONS).filter((h) => reader.parts[h]); // in the summary: the agent that wrote focus.md sees which headings were read
+  if (!items.length) { log("nothing to match: topics and focus are as they were"); return { matched: 0, matchFailed: 0, horizons }; }
 
   const helper = await ready();
   let matched = 0;
+  const failures = [];
   const job = async (batch) => {
     const { parts } = batch[0];
     try {
@@ -516,7 +536,8 @@ async function matchAll(opts, prompt, reader, ready) {
         const it = batch[n - 1];
         update(it, (item) => {
           if (item.analysis?.at !== it.item.analysis.at) return; // analyzed again meanwhile
-          item.match = { ...item.match, at, ...(topics ? { topics: [...new Set(topics)], topicsFor: reader.keys.topics } : {}) };
+          delete item.matchError;
+          item.match = { ...(isObject(item.match) ? item.match : {}), at, ...(topics ? { topics: [...new Set(topics)], topicsFor: reader.keys.topics } : {}) };
           for (const [h, v] of Object.entries(horizons)) item.match[h] = { ...v, for: reader.keys[h] };
         });
         print(opts.json ? JSON.stringify({ item: `${it.pool}/${it.folder}`, status: "matched", topics, ...Object.fromEntries(Object.entries(horizons).map(([h, v]) => [h, v.score])) })
@@ -528,13 +549,18 @@ async function matchAll(opts, prompt, reader, ready) {
         const half = Math.ceil(batch.length / 2), results = [await job(batch.slice(0, half)), await job(batch.slice(half))];
         return results.find(Boolean);
       }
+      failures.push(...batch.map((it) => ({ it, message: String(e.message ?? e), alone: batch.length === 1, invalid: e.invalid })));
       print(opts.json ? JSON.stringify({ status: "match-failed", items: batch.length, error: String(e.message ?? e) }) : `failed    a match of ${batch.length} item(s)  ${e.message ?? e}`);
       return { invalid: e.invalid };
     }
   };
   const { tripped } = await pool(batches, opts.concurrency, job);
+  for (const { it, message, alone, invalid } of failures) update(it, (item) => { // a try counts only for an article alone, and when the connection worked
+    const was = item.matchError ?? {};
+    item.matchError = { at: now(), message, runs: (was.runs ?? 0) + 1, tries: (was.tries ?? 0) + (alone && (invalid || matched) ? 1 : 0) };
+  });
   log(`matched ${matched} of ${items.length}`);
-  return { matched, matchFailed: items.length - matched, ...(tripped ? { connectionUnavailable: true } : {}) };
+  return { matched, matchFailed: items.length - matched, horizons, ...(tripped ? { connectionUnavailable: true } : {}) };
 }
 
 main().catch((e) => {

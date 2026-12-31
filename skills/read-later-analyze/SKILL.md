@@ -48,7 +48,7 @@ node scripts/analyze.mjs ~/work/read-later
 - **Connection.** With one model connection there is nothing to set. With several, name one in `~/work/read-later/analyze.json` as `{"connection": "<name>"}`; `dam connection list "$PLATFORM_AGENT_ID"` shows them. The model is your own chat model; when that is on another connection, add `"model": "<provider>/<model id>"` (see `dam agent models "$PLATFORM_AGENT_ID"`).
 - Defaults: 3 sessions in parallel, 10-minute deadline for each answer, articles truncated at 8000 words.
 - stdout: one line per item. stderr: setup lines and a summary.
-- Idempotent: what is up to date is skipped unless `--force`. A failed item gets `analysisError` and is retried next run; a failed match is retried too.
+- Idempotent: what is up to date is skipped unless `--force`. A failed item gets `analysisError` and is retried next run; a failed match is retried too, three times. The summary names the `horizons` it found: one that is missing has a wrong heading or no text.
 
 - `--summary` prints only counts, as one JSON object, for an agent that must not read titles from the web. The lines go to `analyze.log`.
 - The helper's name must be free in the whole DAM account. Set another with `{"helper": "<name>"}` in `analyze.json`.
@@ -69,7 +69,7 @@ The helper reads the article (its first 8000 words) and answers from it alone; t
 { "topics": [ { "id": "agent-evals", "name": "Agent evals", "about": "What it covers, one or two sentences.", "learning": true } ] }
 ```
 
-Ten to fifteen subjects the reader wants to understand well: narrower than "AI", wider than one product. The list belongs to the reader. The helper only picks from it, two per article at most, and an article that fits none has none. Nothing on the platform adds a topic by itself: suggest one to the reader, with a reason from their work, and add it when they agree. Copied from `references/topics.json` on the first run; when a host agent keeps the topics elsewhere, it writes this file. `learning` counts as part of the horizon "now". A change to an `id`, `name` or `about` assigns the topics of all articles again.
+Ten to fifteen subjects the reader wants to understand well: narrower than "AI", wider than one product. The list belongs to the reader. The helper only picks from it, two per article at most, and an article that fits none has none. Nothing on the platform adds a topic by itself: suggest one to the reader, with a reason from their work, and add it when they agree. Copied from `references/topics.json` on the first run; when a host agent keeps the topics elsewhere, it writes this file. `learning` counts as part of the horizon "now". A topic that is new, gone or reworded assigns the topics of all articles again; a new order does not.
 
 ## What one analysis contains
 

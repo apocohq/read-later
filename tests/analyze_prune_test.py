@@ -23,6 +23,7 @@ elif a[0] == "run":
         rows = [json.loads(l) for l in prompt.splitlines() if l.startswith('{"n":')]
         parts = [p for p in ("topics", "now", "next", "long") if f'"{p}":' in prompt.split("# RESULT")[1]]
         text = json.dumps({"items": [{"n": r["n"], **{p: ["evals"] if p == "topics" else {"score": {"now": 8, "next": 2, "long": 2}[p], "why": "for you"} for p in parts}} for r in rows]})
+        if any(r["title"] == "CRASH" for r in rows): sys.exit(1)
         if any(r["title"] == "POISON" for r in rows): text = "I cannot"
     else:
         (root / "article.txt").write_text(prompt)
@@ -59,7 +60,7 @@ class Scripts(unittest.TestCase):
 
     def test_analyze(self):
         out = self.analyze("--summary")
-        self.assertEqual((json.loads(out.stdout), out.stderr), ({"analyzed": 1, "failed": 0, "left": 0, "matched": 1, "matchFailed": 0}, ""))
+        self.assertEqual((json.loads(out.stdout), out.stderr), ({"analyzed": 1, "failed": 0, "left": 0, "matched": 1, "matchFailed": 0, "horizons": []}, ""))
         self.assertEqual((self.item()["status"], self.item()["analysis"]["by"]["publisher"]), ("analyzed", "Acme"))
         prompt = (self.root / "article.txt").read_text(); mark = next(l for l in prompt.split("\n") if len(l) == 16 and all(c in "0123456789abcdef" for c in l))
         self.assertEqual(prompt.count("\n" + mark + "\n"), 2)
@@ -115,10 +116,37 @@ class Scripts(unittest.TestCase):
         self.assertEqual([got("done/d").get("topics"), "now" in got("done/d"), got("items/gone"), got("items/n03")], [["evals"], False, {}, {}])
         self.assertTrue(all("now" in got(f"items/n{i:02}") for i in range(14) if i != 3))
 
+    def test_an_article_that_never_matches_costs_little_and_blocks_nobody(self):
+        (self.root / "items/a/item.json").unlink(); self.focus(Now="x")
+        for i in range(12): self.analyzed(f"items/n{i:02}")
+        self.analyzed("items/n03", title="CRASH")
+        got = lambda n: json.loads((self.root / "items" / n / "item.json").read_text()); done = lambda: sum("match" in got(f"n{i:02}") for i in range(12))
+        self.analyze(); self.assertEqual(done(), 0)
+        self.analyze(); self.assertEqual(done(), 9)  # four sessions of three
+        self.analyze(); self.assertEqual((done(), got("n03")["matchError"]["tries"], "matchError" in got("n04")), (11, 1, False))
+        self.analyze(); self.assertEqual(got("n03")["matchError"]["tries"], 1)  # nothing else worked: it may be the connection
+        self.analyzed("items/p", title="POISON"); (self.root / "items/n03/item.json").unlink()
+        for _ in range(3): self.analyze()
+        n = len(self.matches()); self.analyze(); self.assertEqual((len(self.matches()), got("p")["matchError"]["tries"]), (n, 3))
+
+    def test_a_horizon_that_left_the_brief_no_longer_counts(self):
+        self.focus(now="x", Next="y"); out = json.loads(self.analyze("--summary").stdout); self.assertEqual(out["horizons"], ["now", "next"])  # any case
+        self.focus(Next="y"); n = len(self.matches()); self.analyze()
+        self.assertEqual((len(self.matches()), "now" in self.item()["match"], "next" in self.item()["match"]), (n, False, True))
+        self.topics([{"id": "cost", "name": "Cost"}, {"id": "evals", "name": "Agent evals", "about": "how to measure"}]); self.analyze(); self.assertEqual(len(self.matches()), n)  # a new order
+
+    def test_odd_matches_break_nothing(self):
+        for i, odd in enumerate(("x", [1], {"topics": 3}, {"topics": [{}, "evals"], "now": 4}, {"topics": None, "now": {"score": "9"}})): self.analyzed(f"items/o{i}", match=odd)
+        out = subprocess.run([sys.executable, str(SKILLS / "read-later-rank/scripts/rank.py"), "--summary", str(self.root)], capture_output=True, text=True)
+        self.assertEqual((out.returncode, json.loads(out.stdout)["topics"]), (0, {"evals": 1}))
+        sys.path.insert(0, str(SKILLS / "read-later-deliver/scripts")); import render
+        self.assertEqual(sorted(i["topics"] for i in render.library(self.root)["items"])[-1], ["evals"])
+        self.focus(Now="x"); self.analyze(); self.assertEqual(set(json.loads((self.root / "items/o0/item.json").read_text())["match"]), {"at", "topics", "topicsFor", "now"})
+
     def test_reader_files(self):
         (self.root / "topics.json").unlink(); self.analyze(); self.assertTrue(json.loads((self.root / "topics.json").read_text())["topics"])
         self.assertNotIn("now", self.item().get("match", {}))  # no focus.md: topics only
-        for bad in ("nope", {"topics": [{"id": "A B", "name": "x"}]}, {"topics": [{"id": "a", "name": "x"}] * 2}):
+        for bad in ("nope", {"topics": [{"id": "A B", "name": "x"}]}, {"topics": [{"id": "a", "name": "x"}] * 2}, {"topics": [{"id": 2026, "name": "x"}]}, {"topics": [{"id": "none", "name": "x"}]}):
             (self.root / "topics.json").write_text(json.dumps(bad)); self.assertEqual(self.analyze().returncode, 3)
         self.topics([]); self.focus(Now="x"); self.assertEqual(self.analyze().returncode, 0)
 
@@ -129,7 +157,7 @@ class Scripts(unittest.TestCase):
         out = subprocess.run([sys.executable, str(SKILLS / "read-later-rank/scripts/rank.py"), "--summary", str(self.root)], capture_output=True, text=True)
         self.assertEqual({k: json.loads(out.stdout)[k] for k in ("topics", "noTopic", "notMatched")}, {"topics": {"evals": 1}, "noTopic": 2, "notMatched": 1})
         rows = {e["item"][6:]: e for b in json.loads((self.root / "queue.json").read_text())["buckets"].values() for e in b}
-        self.assertEqual([(rows[n]["relevance"], rows[n]["horizon"], rows[n]["why"]) for n in ("long", "flat", "new")], [(6.0, "long", "big"), (4.0, "now", ""), (5, None, "")])
+        self.assertEqual([(rows[n]["relevance"], rows[n]["horizon"], rows[n]["why"]) for n in ("long", "flat", "new")], [(6.0, "long", "big"), (4.0, "now", ""), (3, None, "")])
         self.assertEqual(rows["long"]["topics"], ["evals"])
 
     def test_prune(self):

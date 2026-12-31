@@ -9,7 +9,7 @@ Inputs (all under STATE_DIR):
     topics.json         the reader's topics, for the counts
 
 Scoring, per item, all on a 0-10 scale:
-    relevance = (best + mean) / 2 of the horizons that were judged (now, next, long term); 5 when none was.
+    relevance = (best + mean) / 2 of the horizons that were judged (now, next, long term); 3 when none was.
                 So an article that matters for one horizon counts, and one that matters for several counts more.
     quality   = (hardWon + grounded) / 2
     priority  = 0.5 * relevance + 0.5 * quality
@@ -39,7 +39,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-DEFAULT_RELEVANCE = 5
+DEFAULT_RELEVANCE = 3  # not judged: about what an ordinary article gets, so it does not pass the judged ones
 HORIZONS = ("now", "next", "long")  # nearest first: it wins a tie
 LONG_READ_MINUTES = 18  # 4140 words at 230 wpm; compared exactly, not rounded
 WORDS_PER_MINUTE = 230
@@ -55,6 +55,12 @@ def load_topics(path: Path) -> list[str]:
         return [t["id"] for t in json.loads(path.read_text())["topics"]]
     except (OSError, ValueError, KeyError, TypeError):
         return []
+
+
+def topics_of(item: dict, known: list[str]) -> list[str]:
+    match = item.get("match")
+    found = match.get("topics") if isinstance(match, dict) else None
+    return [t for t in found if t in known] if isinstance(found, list) else []
 
 
 def relevance_of(item: dict) -> tuple[float, str | None, str]:
@@ -223,7 +229,7 @@ def main(argv: list[str]) -> int:
             continue
         priority, detail = s
         ranked.append({"item": f"items/{p.parent.name}", "title": item.get("title"), "url": item["url"], "priority": round(priority, 2),
-                       "minutes": minutes(item), "analysis": item["analysis"], "topics": [t for t in (item.get("match") or {}).get("topics", []) if t in known], **detail})
+                       "minutes": minutes(item), "analysis": item["analysis"], "topics": topics_of(item, known), **detail})
     needs += slack_skipped(root)
     # Only a Slack row can be resolved this way: the reader saved the page from the browser, so it is an item now.
     # A row about an item of our own (failed fetch, failed analysis) names that item and must stay.
