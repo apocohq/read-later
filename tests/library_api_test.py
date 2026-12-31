@@ -11,9 +11,10 @@ def make_state(root: Path) -> None:
     for pool, name, status in (("items", "a", "analyzed"), ("items", "b", "analyzed"), ("done", "c", "done"), ("archive", "z", "archived")):
         d = root / pool / name
         d.mkdir(parents=True)
-        (d / "item.json").write_text(json.dumps({"url": f"https://e.com/{name}", "title": name.upper(), "status": status, "words": 460, "analysis": {"tldr": "t", "category": "news", "topics": ["x"]}}))
+        (d / "item.json").write_text(json.dumps({"url": f"https://e.com/{name}", "title": name.upper(), "status": status, "words": 460, "analysis": {"tldr": "t", "by": {"people": [], "publisher": "Acme"}, "ownProduct": True}, "match": {"topics": ["x", "dropped"], "now": {"score": 7, "why": "w"}}}))
         (d / "content.md").write_text(f'---\ntitle: "{name}"\n---\n\nbody {name}\n')
-    (root / "queue.json").write_text(json.dumps({"generatedAt": "2026-01-01T00:00:00Z", "topics": [{"label": "x", "weight": 5, "count": 2}],
+    (root / "topics.json").write_text(json.dumps({"topics": [{"id": "x", "name": "X ray", "about": "private", "learning": True}, {"id": "y", "name": "Y"}]}))
+    (root / "queue.json").write_text(json.dumps({"generatedAt": "2026-01-01T00:00:00Z",
         "buckets": {"read_today": [{"item": "items/a", "minutes": 2}], "read_next": [], "later": [{"item": "items/b", "minutes": 2}]}, "attention": [{"url": "https://e.com/f"}, {"no": "url"}]}))
 
 
@@ -29,6 +30,8 @@ class Api(unittest.TestCase):
         code, doc = self.call("GET", "/library")
         self.assertEqual((code, [(i["id"], i["bucket"]) for i in doc["items"]]), (200, [("a", "read_today"), ("b", "later"), ("c", "read")]))
         self.assertEqual(len(doc["attention"]), 1)
+        self.assertEqual(doc["topics"], [{"id": "x", "name": "X ray", "learning": True, "count": 2}, {"id": "y", "name": "Y", "learning": False, "count": 0}])
+        self.assertEqual([(i["topics"], i["by"]["publisher"], i["ownProduct"], i["horizons"]["now"]["score"]) for i in doc["items"]], [(["x"], "Acme", True, 7)] * 3)
         self.call("PATCH", "/items/a", {"status": "done"})
         self.assertEqual({i["id"]: i["bucket"] for i in self.call("GET", "/library")[1]["items"]}["a"], "read")
 

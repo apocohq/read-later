@@ -4,11 +4,11 @@ Bookmark a page in Chrome or Firefox, and a DAM agent turns it into a clean arti
 
 ```
 Browser extension ─▶ inbox/<id>.json ─▶ ingest ─▶ items/ ─▶ analyze ─▶ rank ─▶ queue ─▶ deliver ─▶ one artifact
-                   (files.upload)              (helper without tools)      (topic weights)      (updated in place)
+                   (files.upload)              (helper without tools)      (relevance, quality) (updated in place)
 ```
 
 - `extension/` — the extension for Chrome and Firefox. Setup in `extension/README.md`.
-- `skills/` — the agent skills, one per capability: `read-later-slack` (messages you saved in Slack → inbox events), `read-later-ingest` (inbox → articles), `read-later-analyze` (articles → TL;DR, category, topics, scores), `read-later-rank` (weights + scores → tonight's queue), `read-later-deliver` (queue → one artifact), `read-later-prune` (weekly housekeeping).
+- `skills/` — the agent skills, one per capability: `read-later-slack` (messages you saved in Slack → inbox events), `read-later-ingest` (inbox → articles), `read-later-analyze` (articles → TL;DR, companies and people, scores; then your topics and relevance), `read-later-rank` (relevance + quality → tonight's queue), `read-later-deliver` (queue → one artifact), `read-later-prune` (weekly housekeeping).
 - `INSTALL.md` — setting up an agent, end to end, by telling the agent or from the CLI.
 - `docs/walkthrough.md` — how it was built, what was tested, what is next.
 - `docs/design.md` — the decisions behind it.
@@ -16,7 +16,7 @@ Browser extension ─▶ inbox/<id>.json ─▶ ingest ─▶ items/ ─▶ anal
 ## What you get
 
 - **The library**: one artifact in the DAM artifact library, updated in place. Book-shaped tiles on three shelves (Tonight: three picks, Next: four, Later: the rest), each with segmented 0-10 bars for relevance, hard-won and grounded. Click a tile for the TL;DR, key claims, the scores with their reasons, and the full article text.
-- **Analysis you can argue with**: every score carries a one-sentence reason from the text. The rubric is three prompt files; the category list and topic vocabulary are one editable file; your interests are weights on topics.
+- **Analysis you can argue with**: every score carries a one-sentence reason from the text. The rubric is four prompt files. Your topics are a short list that only you change, and your relevance comes from a brief of what matters to you now, next and in the long term; each article says why it matters to you.
 - **Actions from where you read**: in the browser, right-click for *Mark as read*, *Archive in Read Later* or *Delete from Read Later*. In chat, tell the agent. The page itself is static.
 - **One unattended refresh a day** (`read-later-refresh`, 18:00 Prague) and one weekly tidy (`read-later-prune`). A refresh costs the agent one short turn plus one isolated model run per new article; the page is republished only when something changed.
 

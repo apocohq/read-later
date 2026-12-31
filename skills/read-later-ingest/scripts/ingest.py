@@ -966,7 +966,7 @@ def process(store: Store, pages: Pages, canonical: str, evs: list[dict], args: a
         # Better = clearly more text (a paywalled fetch replaced by the logged-in page), or the analyzer had judged the
         # old text not-an-article. Highlights anchor to the old text, so an item with highlights is never replaced.
         markdown = content.pop("markdown")
-        for k in ("analysis", "analysisError", "failure", "kind", "durationSeconds", "image", "links", "transcriptUrl", "transcriptWords"):
+        for k in ("analysis", "match", "analysisError", "failure", "kind", "durationSeconds", "image", "links", "transcriptUrl", "transcriptWords"):
             item.pop(k, None)
         (store.items / found[0] / "transcript.md").unlink(missing_ok=True)
         item.update({k: v for k, v in content.items() if v is not None}, status=item["status"] if finished else "extracted")

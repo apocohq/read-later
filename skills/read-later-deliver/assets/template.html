@@ -217,7 +217,9 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
     DATA = await platform.data.json('data/library.json');
   } catch (err){ document.getElementById('sub').textContent = `The library could not load (${(err && (err.reason || err.message)) || 'unknown error'}). Reload the page.`; return; }
   const items = DATA.items || [];
-  const HUES = {'ai-and-agents':[262,48],'engineering':[204,42],'product':[338,40],'business-and-strategy':[28,55],'leadership':[150,30],'research':[190,35],'news':[0,45],'personal':[95,30],'other':[220,10]};
+  // one hue per topic, by its place in the reader's list; an article without a topic is grey
+  const topicOf = id => (DATA.topics || []).find(t => t.id === id);
+  const topicNames = it => (it.topics || []).map(id => topicOf(id)?.name).filter(Boolean);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const href = u => esc(ReadLater.webUrl(u) || '#');  // an address from outside goes into the page only when it is http(s)
   const domain = u => { try { return new URL(u).hostname.replace(/^www\./,''); } catch { return u; } };
@@ -243,8 +245,11 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
   // the publisher's mark when we know it, else what the item is; an ordinary article on an unknown site gets none
   const iconKey = it => (SITES.find(([re]) => re.test(domain(it.url))) || [])[1] || (it.kind === 'video' ? 'video' : it.kind === 'audio' ? 'audio' : null);
   const icon = it => { const k = iconKey(it); return k ? `<svg class="icon" viewBox="0 0 24 24" role="img" aria-label="${esc(domain(it.url))}">${ICONS[k]}</svg>` : ''; };
-  const colors = cat => { const [h,s] = HUES[cat] || HUES.other; return `--c1:hsl(${h} ${s}% 34%);--c2:hsl(${(h+18)%360} ${Math.max(20,s-10)}% 22%)`; };
+  const colors = it => { const n = (DATA.topics || []).findIndex(t => t.id === (it.topics || [])[0]), [h,s] = n < 0 ? [215,8] : [Math.round(n * 137.5) % 360, 38]; return `--c1:hsl(${h} ${s}% 34%);--c2:hsl(${(h+18)%360} ${Math.max(20,s-10)}% 22%)`; };
   const slots = v => { const n = Math.round(Math.max(0, Math.min(10, Number(v)||0))); return Array.from({length:10}, (_,i) => `<i class="${i < n ? 'on' : ''}"></i>`).join(''); };
+  // who wrote it: names with the affiliation the page gives, or the company that publishes it
+  const by = it => { const b = it.by || {}, people = (b.people||[]).map(p => p.affiliation ? `${p.name} (${p.affiliation})` : p.name); return people.length ? people.join(', ') + (b.publisher && !(b.people||[]).some(p => p.affiliation === b.publisher) ? ` · ${b.publisher}` : '') : b.publisher || it.author || ''; };
+  const names = it => [...((it.by||{}).people||[]).flatMap(p => [p.name, p.affiliation]), (it.by||{}).publisher, ...((it.about||{}).companies||[]), ...((it.about||{}).people||[])].filter(Boolean);
   const num = v => v == null ? '–' : (Number.isInteger(Number(v)) ? String(v) : Number(v).toFixed(1));
   // overall score: rank's priority, 0-10 (must-read can push it over, so clamp), two decimals
   const score10 = v => v == null ? '–' : Math.max(0, Math.min(10, Number(v))).toFixed(2);
@@ -279,11 +284,11 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
   function tile(it){
     const b = document.createElement('button'); b.className = 'tile'; b.setAttribute('aria-label', it.title || it.url);
     b.innerHTML = `
-      <div class="cover${it.image ? ' has-art' : ''}" style="${colors(it.category)}">
+      <div class="cover${it.image ? ' has-art' : ''}" style="${colors(it)}">
         ${it.image ? `<img class="art" src="${href(it.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
         <div class="head">
-          <div class="kicker"><span class="cat">${esc(it.category||'')}</span><span class="marks">${it.mustRead ? '<span class="pill">must</span>' : ''}${it.contentType==='not-an-article' ? '<span class="pill soft">not an article</span>' : ''}${icon(it)}</span></div>
-          ${it.topTopic ? `<div class="topic">${esc(it.topTopic)}</div>` : ''}
+          <div class="kicker"><span class="cat">${esc(topicNames(it)[0]||'')}</span><span class="marks">${it.mustRead ? '<span class="pill">must</span>' : ''}${it.contentType==='not-an-article' ? '<span class="pill soft">not an article</span>' : ''}${icon(it)}</span></div>
+          ${by(it) ? `<div class="topic">${esc(by(it))}</div>` : ''}
           <div class="src serif">${esc(domain(it.url))}</div>
         </div>
         <div class="mid"><div class="title serif">${esc(it.title||it.url)}</div></div>
@@ -306,7 +311,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
     for (const key of ['read_today','read_next','later','read']){
       const sec = document.getElementById('s-'+key), grid = sec.querySelector('.grid');
       grid.innerHTML = '';
-      const rows = items.filter(it => !it.gone && it.bucket===key && (filter==='all' || (it.topics||[]).includes(filter)) && (!q || [it.title, it.tldr, (it.topics||[]).join(' '), it.category, it.markdown, HL.current(it).map(h => h.exact+' '+(h.note||'')).join(' ')].join(' ').toLowerCase().includes(q)));
+      const rows = items.filter(it => !it.gone && it.bucket===key && (filter==='all' || (filter==='none' ? !(it.topics||[]).length : (it.topics||[]).includes(filter))) && (!q || [it.title, it.tldr, topicNames(it).join(' '), names(it).join(' '), it.markdown, HL.current(it).map(h => h.exact+' '+(h.note||'')).join(' ')].join(' ').toLowerCase().includes(q)));
       document.getElementById('n-'+key).textContent = rows.length ? `${rows.length}` : '';
       sec.style.display = (rows.length || (filter==='all' && key!=='read')) ? '' : 'none';
       if (key==='read'){
@@ -476,7 +481,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
     function ask(text){ if (!bridged) return false; try { platform.sendPrompt(text); return true; } catch { return false; } }
     const askToStart = () => ask('Read later: the library page cannot reach its server. Start it with the read-later-deliver skill (server.py --ensure ~/work/read-later), then tell me whether it answers.');
     // the nightly schedule's task, word for word, so a click does exactly what 18:00 does
-    const askToRefresh = () => ask('Read later: refresh requested from the library page. Read-later refresh. State dir ~/work/read-later. Use the installed skills in this order, and only these: read-later-slack (run its script; skip the skill if it reports no Slack connection), read-later-ingest (with UV_CACHE_DIR=~/work/.cache/uv), read-later-analyze (pass only the model connection), read-later-rank (reweigh from context.md first), read-later-deliver. Report each script output briefly and the artifact link. Do not open articles.');
+    const askToRefresh = () => ask('Read later: refresh requested from the library page. Read-later refresh. State dir ~/work/read-later. Use the installed skills in this order, and only these: read-later-slack (run its script; skip the skill if it reports no Slack connection), read-later-ingest (with UV_CACHE_DIR=~/work/.cache/uv), read-later-analyze (update focus.md from context.md first), read-later-rank, read-later-deliver. Report each script output briefly and the artifact link. Do not open articles.');
     const askToRepublish = () => ask('Read later: the library page is out of date. Run the read-later-deliver skill to render and publish it again, and give me the link.');
     return { mode: () => mode, why: () => why, stale: () => stale, connect, saveSoon, save, act, fail, pending, text, askToStart, askToRepublish, askToRefresh, bridged,
       set onMode(f){ onMode = f; }, set onSaved(f){ onSaved = f; }, set onText(f){ onText = f; } };
@@ -491,12 +496,12 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
     const sc = (k, label, cls, score, reason) => `<div class="score" data-k="${k}" role="button" tabindex="0" aria-expanded="false"><div class="n"><span>${label}<span class="chev">▾</span></span><b>${esc(score ?? '–')}</b></div><div class="bar ${cls}">${slots(score)}</div><p>${esc(reason||'')}</p></div>`;
     pane.innerHTML = `
       <div class="head">
-        <div class="mini" style="${colors(it.category)}">${it.image ? `<img src="${href(it.image)}" alt="" referrerpolicy="no-referrer">` : ''}</div>
+        <div class="mini" style="${colors(it)}">${it.image ? `<img src="${href(it.image)}" alt="" referrerpolicy="no-referrer">` : ''}</div>
         <div style="min-width:0;flex:1">
           <h2 id="r-title" class="serif">${esc(it.title||it.url)}</h2>
           <div class="meta">
-            ${isRead(it) ? (day(it.doneAt) ? `<span>read ${day(it.doneAt)}</span>` : '') : `<span title="Overall score, 0-10"><b>${score10(it.priority)}</b></span>`}<span>${esc(domain(it.url))}</span>${it.author ? `<span>${esc(it.author)}</span>` : ''}${it.published ? `<span>${esc(it.published)}</span>` : ''}
-            <span>${it.kind ? esc(it.kind)+' · ' : ''}${esc(it.minutes)} min</span><span>${esc(it.category)}${it.contentType ? ' · '+esc(it.contentType.replaceAll('-',' ')) : ''}</span>
+            ${isRead(it) ? (day(it.doneAt) ? `<span>read ${day(it.doneAt)}</span>` : '') : `<span title="Overall score, 0-10"><b>${score10(it.priority)}</b></span>`}<span>${esc(domain(it.url))}</span>${by(it) ? `<span>${esc(by(it))}</span>` : ''}${it.ownProduct ? '<span title="The author or publisher sells what this is about">own product</span>' : ''}${it.published ? `<span>${esc(it.published)}</span>` : ''}
+            <span>${it.kind ? esc(it.kind)+' · ' : ''}${esc(it.minutes)} min</span>${it.contentType ? `<span>${esc(it.contentType.replaceAll('-',' '))}</span>` : ''}
             ${it.via && it.via.by ? `<span>shared by ${esc(it.via.by)}${it.via.ref ? ` <a href="${href(it.via.ref)}" target="_blank" rel="noopener" title="Open the Slack message">↗</a>` : ''}</span>` : ''}
             <a href="${href(it.url)}" target="_blank" rel="noopener">Open original ↗</a>
           </div>
@@ -511,9 +516,9 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
         ${(it.keyClaims||[]).length ? `<ul class="claims">${it.keyClaims.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>` : ''}
         <div class="scores">
           ${sc('hardWon','hard-won','hw',(it.hardWon||{}).score,(it.hardWon||{}).reason)}${sc('grounded','grounded','gr',(it.grounded||{}).score,(it.grounded||{}).reason)}
-          ${isRead(it) ? '' : sc('relevance','relevance','rl',it.relevance,`From the weights of its topics in topics.md. Priority ${it.priority}${(it.notes||[]).length ? ' · '+it.notes.join(', ') : ''}.`)}
+          ${isRead(it) ? '' : sc('relevance','relevance','rl',it.relevance,`${it.why ? it.why+' ' : ''}${Object.entries(it.horizons||{}).map(([h,m]) => `${{now:'Near term',next:'Short term',long:'Long term'}[h]} ${m.score}`).join(', ') || 'Not matched to you yet'}. Priority ${it.priority}${(it.notes||[]).length ? ' · '+it.notes.join(', ') : ''}.`)}
         </div>
-        <div class="tags">${(it.topics||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>
+        <div class="tags">${[...topicNames(it), ...((it.about||{}).companies||[]), ...((it.about||{}).people||[])].map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>
         <div class="divider">The article</div>
         <div class="article serif" id="article"></div>
         <div class="divider">Highlights</div>
@@ -641,13 +646,14 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
   reader.addEventListener('click', e => { if (e.target === reader) close(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && reader.classList.contains('open')) close(); });
 
-  // topic chips, most relevant to the reader first (rank orders them by topic weight); the rest behind "More"
+  // topic chips in the order of the reader's list, topics with articles only; the rest behind "More"
   let filter = 'all', moreTopics = false;
   const TOPICS_SHOWN = 6;
   function renderTopics(){
-    const all = DATA.topics || [], shown = moreTopics ? all : all.slice(0, TOPICS_SHOWN), rest = all.length - TOPICS_SHOWN;
+    const none = items.filter(it => !isRead(it) && !(it.topics||[]).length).length;
+    const all = [...(DATA.topics || []).filter(t => t.count), ...(none ? [{id:'none', name:'Other', count:none}] : [])], shown = moreTopics ? all : all.slice(0, TOPICS_SHOWN), rest = all.length - TOPICS_SHOWN;
     document.getElementById('topics').innerHTML = `<button class="chip" data-f="all" aria-pressed="${filter==='all'}">All</button>` +
-      shown.map(t => `<button class="chip" data-f="${esc(t.label)}" aria-pressed="${filter===t.label}" title="relevance ${esc(t.weight)} · ${t.count} article${t.count===1?'':'s'}">${esc(t.label)}<span class="n">${t.count}</span></button>`).join('') +
+      shown.map(t => `<button class="chip" data-f="${esc(t.id)}" aria-pressed="${filter===t.id}" title="${t.count} article${t.count===1?'':'s'}">${esc(t.name)}<span class="n">${t.count}</span></button>`).join('') +
       (rest > 0 ? `<button class="chip more" data-more="1" aria-expanded="${moreTopics}">${moreTopics ? 'Fewer' : `${rest} more`}</button>` : '');
   }
   document.getElementById('controls').addEventListener('click', e => {

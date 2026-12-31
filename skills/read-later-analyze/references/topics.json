@@ -1,0 +1,10 @@
+{
+  "topics": [
+    { "id": "ai-agents", "name": "AI agents", "about": "How agents are built and run: harness, tools, memory, context." },
+    { "id": "evaluation", "name": "Evaluation", "about": "How to measure whether a model or an agent does the job." },
+    { "id": "software-architecture", "name": "Software architecture", "about": "The structure of systems and the trade-offs behind it." },
+    { "id": "security", "name": "Security", "about": "Identity, isolation, policy and attacks." },
+    { "id": "developer-productivity", "name": "Developer productivity", "about": "How teams build, review, test and ship." },
+    { "id": "leading-teams", "name": "Leading teams", "about": "Hiring, structure, and how groups of people decide and deliver." }
+  ]
+}
