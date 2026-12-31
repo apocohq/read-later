@@ -294,7 +294,7 @@ Then put your own ten to fifteen topics into `~/work/read-later/topics.json` (or
   items/            one folder per live article: item.json (with analysis), content.md, highlights.json when you highlighted
   done/  archive/   moved there by prune
   topics.json       your topics
-  focus.md          what matters to you now, next and in the long term
+  focus.md          what matters to you in the near, short and long term
   context.md        pointer to the reader's context, or NO CONTEXT AVAILABLE
   queue.json        the current order and buckets (from rank)
   queue.html        the library page deliver publishes

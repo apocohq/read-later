@@ -9,7 +9,7 @@ Inputs (all under STATE_DIR):
     topics.json         the reader's topics, for the counts
 
 Scoring, per item, all on a 0-10 scale:
-    relevance = (best + mean) / 2 of the horizons that were judged (now, next, long term); 3 when none was.
+    relevance = (best + mean) / 2 of the horizons that were judged (near, short and long term); 3 when none was.
                 So an article that matters for one horizon counts, and one that matters for several counts more.
     quality   = (hardWon + grounded) / 2
     priority  = 0.5 * relevance + 0.5 * quality
@@ -40,7 +40,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 DEFAULT_RELEVANCE = 3  # not judged: about what an ordinary article gets, so it does not pass the judged ones
-HORIZONS = ("now", "next", "long")  # nearest first: it wins a tie
+HORIZONS = {"now": "near term", "next": "short term", "long": "long term"}  # nearest first: it wins a tie
 LONG_READ_MINUTES = 18  # 4140 words at 230 wpm; compared exactly, not rounded
 WORDS_PER_MINUTE = 230
 NEWS_MAX_AGE_DAYS = 90  # since the reader last saved it
@@ -185,7 +185,7 @@ def render_md(buckets: dict[str, list[dict]], today: date, needs: list[dict] | N
             out.append(f"**[{e['title']}]({e['url']})** · {e['minutes']} min{' · ' + ', '.join(e['topics']) if e['topics'] else ''}")
             out.append(f"{a['tldr']}")
             if e["why"]:
-                out.append(f"For you ({e['horizon']}): {e['why']}")
+                out.append(f"For you ({HORIZONS.get(e['horizon'], 'no horizon')}): {e['why']}")
             why = f"relevance {e['relevance']} · hard-won {a['hardWon']['score']} · grounded {a['grounded']['score']}"
             if e["notes"]:
                 why += " · " + ", ".join(e["notes"])

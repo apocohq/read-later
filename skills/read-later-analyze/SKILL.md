@@ -11,7 +11,7 @@ metadata:
 `read-later-ingest` leaves clean articles under `~/work/read-later/items/`. This skill does two things with them:
 
 1. **Analyze**: what the article is, for any reader. Once per article, in a session of its own.
-2. **Match**: what it is to this reader. Topics from the reader's list, and a relevance score with a one-line reason for three horizons: now, next, long term. It works on the analyses, a dozen in one session, so it is cheap to redo. Only what changed is judged again: a new "Now" section redoes that score for every article, and nothing else.
+2. **Match**: what it is to this reader. Topics from the reader's list, and a relevance score with a one-line reason for three horizons: near term, short term, long term. It works on the analyses, a dozen in one session, so it is cheap to redo. Only what changed is judged again: a new near term section redoes that score for every article, and nothing else.
 
 The judgment runs on a **helper**: a sub-agent of yours named `read-later-analyst`, with a new session for each article. It holds one model connection and **no tools** (its Claude Code settings deny all of them), so an injected instruction has nothing to act with and one article cannot leave anything behind for the next. The script makes the helper when it is missing, checks its connections and its lock before every run, and validates each answer. Article text never enters your own session.
 
@@ -24,17 +24,17 @@ The judgment runs on a **helper**: a sub-agent of yours named `read-later-analys
 The reader's context enters the system in one place, `~/work/read-later/focus.md`, and writing it is your judgment, not a script's:
 
 ```markdown
-## Now
-This week and the next one: what the reader works on and must decide.
-## Next
-The coming quarter: projects and questions that come up soon.
+## Near term
+Today to the end of this week: what the reader works on and must decide.
+## Short term
+Next week to about three months: projects and questions that come up soon.
 ## Long term
 This year and beyond: direction, strategy, what they want to be good at.
 ```
 
 1. Read `~/work/read-later/context.md`. It says where the reader's context lives, or contains the line `NO CONTEXT AVAILABLE`. If the file is missing or carries that marker, leave `focus.md` as it is, say so in one line, and run the script: without a brief every article gets topics but no relevance.
 2. Otherwise read the sources it names. If it says how to fetch them (for example a `dam file get ... --stdout` command, because the files live on another agent), run that command as written, read-only, once per file; if it fails, say so in one line and keep the brief as it is.
-3. Rewrite a section only when its content changed: **Now** at most daily, **Next** weekly, **Long term** when the direction changes. A changed section is judged again for every article, so do not touch it to polish words.
+3. Rewrite a section only when its content changed: **Near term** at most daily, **Short term** weekly, **Long term** when the direction changes. A changed section is judged again for every article, so do not touch it to polish words.
 4. Three to eight short lines per section, each a project, a decision or a question. No private details about people: the helper reads this next to text from the web.
 
 ## Run

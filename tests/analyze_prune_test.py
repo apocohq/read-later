@@ -96,7 +96,7 @@ class Scripts(unittest.TestCase):
         self.assertEqual(self.analyze("--ask", "why", "--item", "../a").returncode, 2)
 
     def test_match_judges_only_what_changed(self):
-        self.focus(Now="ship the pilot", Next="pick a platform", Long_term="lead the field")
+        self.focus(Near_term="ship the pilot", Short_term="pick a platform", Long_term="lead the field")
         self.analyze()
         m = self.item()["match"]
         self.assertEqual((m["topics"], m["now"]["score"], m["next"]["why"], m["long"]["score"]), (["evals"], 8, "for you", 2))
@@ -104,7 +104,7 @@ class Scripts(unittest.TestCase):
         first = self.matches()[0]; mark = next(l for l in first.split("\n") if len(l) == 16 and all(c in "0123456789abcdef" for c in l))
         before, inside = first.split("\n" + mark + "\n")[:2]
         self.assertIn("ship the pilot", before); self.assertIn("evals: Agent evals. how to measure", before); self.assertIn("PAGE TITLE", inside); self.assertNotIn("PAGE TITLE", before)
-        self.focus(Now="something else", Next="pick a platform", Long_term="lead the field"); self.analyze()
+        self.focus(Near_term="something else", Short_term="pick a platform", Long_term="lead the field"); self.analyze()
         last = self.matches()[-1]; self.assertEqual(len(self.matches()), 2); self.assertIn("something else", last); self.assertNotIn("pick a platform", last); self.assertNotIn("# TOPICS", last)
         self.topics([{"id": "evals", "name": "Agent evals", "learning": True}]); self.analyze()
         last = self.matches()[-1]; self.assertIn("Learning now: Agent evals.", last); self.assertIn("# TOPICS", last); self.assertNotIn("pick a platform", last)
@@ -113,7 +113,7 @@ class Scripts(unittest.TestCase):
         (self.root / "items/a/item.json").unlink()
         for i in range(14): self.analyzed(f"items/n{i:02}")
         self.analyzed("items/n03", title="POISON"); self.analyzed("done/d", status="done"); self.analyzed("items/gone", status="archived")
-        self.focus(Now="x")
+        self.focus(Near_term="x")
         out = json.loads(self.analyze("--summary").stdout)
         self.assertEqual((out["analyzed"], out["matched"], out["matchFailed"]), (0, 14, 1))
         got = lambda n: json.loads((self.root / n / "item.json").read_text()).get("match") or {}
@@ -121,7 +121,7 @@ class Scripts(unittest.TestCase):
         self.assertTrue(all("now" in got(f"items/n{i:02}") for i in range(14) if i != 3))
 
     def test_an_article_that_never_matches_costs_little_and_blocks_nobody(self):
-        (self.root / "items/a/item.json").unlink(); self.focus(Now="x")
+        (self.root / "items/a/item.json").unlink(); self.focus(Near_term="x")
         for i in range(12): self.analyzed(f"items/n{i:02}")
         self.analyzed("items/n03", title="CRASH")
         got = lambda n: json.loads((self.root / "items" / n / "item.json").read_text()); done = lambda: sum("match" in got(f"n{i:02}") for i in range(12))
@@ -134,8 +134,8 @@ class Scripts(unittest.TestCase):
         n = len(self.matches()); self.analyze(); self.assertEqual((len(self.matches()), got("p")["matchError"]["tries"]), (n, 3))
 
     def test_a_horizon_that_left_the_brief_no_longer_counts(self):
-        self.focus(now="x", Next="y"); out = json.loads(self.analyze("--summary").stdout); self.assertEqual(out["horizons"], ["now", "next"])  # any case
-        self.focus(Next="y"); n = len(self.matches()); self.analyze()
+        self.focus(near_term="x", Short_term="y"); out = json.loads(self.analyze("--summary").stdout); self.assertEqual(out["horizons"], ["now", "next"])  # any case
+        self.focus(Short_term="y"); n = len(self.matches()); self.analyze()
         self.assertEqual((len(self.matches()), "now" in self.item()["match"], "next" in self.item()["match"]), (n, False, True))
         self.topics([{"id": "cost", "name": "Cost"}, {"id": "evals", "name": "Agent evals", "about": "how to measure"}]); self.analyze(); self.assertEqual(len(self.matches()), n)  # a new order
 
@@ -145,14 +145,14 @@ class Scripts(unittest.TestCase):
         self.assertEqual((out.returncode, json.loads(out.stdout)["topics"]), (0, {"evals": 1}))
         sys.path.insert(0, str(SKILLS / "read-later-deliver/scripts")); import render
         self.assertEqual(sorted(i["topics"] for i in render.library(self.root)["items"])[-1], ["evals"])
-        self.focus(Now="x"); self.analyze(); self.assertEqual(set(json.loads((self.root / "items/o0/item.json").read_text())["match"]), {"at", "topics", "topicsFor", "now"})
+        self.focus(Near_term="x"); self.analyze(); self.assertEqual(set(json.loads((self.root / "items/o0/item.json").read_text())["match"]), {"at", "topics", "topicsFor", "now"})
 
     def test_reader_files(self):
         (self.root / "topics.json").unlink(); self.analyze(); self.assertTrue(json.loads((self.root / "topics.json").read_text())["topics"])
         self.assertNotIn("now", self.item().get("match", {}))  # no focus.md: topics only
         for bad in ("nope", {"topics": [{"id": "A B", "name": "x"}]}, {"topics": [{"id": "a", "name": "x"}] * 2}, {"topics": [{"id": 2026, "name": "x"}]}, {"topics": [{"id": "none", "name": "x"}]}):
             (self.root / "topics.json").write_text(json.dumps(bad)); self.assertEqual(self.analyze().returncode, 3)
-        self.topics([]); self.focus(Now="x"); self.assertEqual(self.analyze().returncode, 0)
+        self.topics([]); self.focus(Near_term="x"); self.assertEqual(self.analyze().returncode, 0)
 
     def test_rank_uses_the_best_horizon_and_the_mean(self):
         self.analyzed("items/long", match={"now": {"score": 0, "why": ""}, "next": {"score": 0, "why": ""}, "long": {"score": 9, "why": "big"}, "topics": ["evals", "dropped"]})

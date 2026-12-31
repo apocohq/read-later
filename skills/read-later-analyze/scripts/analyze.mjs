@@ -8,7 +8,7 @@
  *    companies and people it is about, and two scores (hardWon, grounded). Each article is judged once, in a session
  *    of its own, and the result goes to items/<folder>/item.json as `analysis`.
  * 2. Match: what it is to this reader. Topics from STATE_DIR/topics.json, and a relevance score with a reason for each
- *    horizon in STATE_DIR/focus.md (now, next, long). It works on the analyses, not on the articles, a dozen in one
+ *    horizon in STATE_DIR/focus.md (near, short and long term). It works on the analyses, not on the articles, a dozen in one
  *    session, so it is cheap to redo: when a part of focus.md or the topic list changes, only that part is judged
  *    again. The result goes to item.json as `match`.
  *
@@ -17,8 +17,8 @@
  * a schema and asks once more when the answer does not fit. The helper cannot add topics: only the reader's list counts.
  *
  * topics.json: {"topics": [{"id": "agent-evals", "name": "Agent evals", "about": "what it covers", "learning": true}]}
- *   Without the file, the skill's default list is copied there. "learning" adds the topic to the horizon "now".
- * focus.md: the headings "## Now", "## Next" and "## Long term", with a few lines each. No file or no section: that
+ *   Without the file, the skill's default list is copied there. "learning" adds the topic to the near term.
+ * focus.md: the headings "## Near term", "## Short term" and "## Long term", with a few lines each. No file or no section: that
  *   horizon is not judged.
  *
  * Options:
@@ -60,7 +60,7 @@ const MATCH_VERSION = "1"; // redoes every match; a match costs little
 const REDO_KINDS = ["article", "video", "audio"];
 const MAX_CONSECUTIVE_FAILURES = 3; // then the model connection is treated as down and the run stops
 const MAX_INVALID = 3; // runs in which an article got no usable analysis, or no match; then it waits for --force
-const HORIZONS = { now: "Now", next: "Next", long: "Long term" }; // the headings of focus.md
+const HORIZONS = { now: "Near term", next: "Short term", long: "Long term" }; // stored key: heading in focus.md
 const BATCH = 12; // items matched in one session
 const MAX_FOCUS = 8000; // characters of one focus.md section
 

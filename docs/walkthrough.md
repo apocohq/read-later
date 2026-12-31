@@ -180,8 +180,8 @@ Decisions: a page in Guido's own artifact, not a DAM App (an App runs on its own
 The topic list had grown to 66 coined labels in 9 categories. About half had weight 10, so relevance separated nothing, and one category held 41 of 73 articles. Now:
 
 - **Topics** are the reader's own short list (`topics.json`). The analyzer picks at most two and cannot coin any. Categories are gone.
-- **Relevance** is judged for three horizons from a brief (`focus.md`): now, next, long term, each with a one-line reason. `rank` takes the mean of the best horizon and the average.
-- **Match is a step of its own**, on the analyses and in batches of twelve, so a new "Now" redoes one score for the whole pool in a few sessions.
+- **Relevance** is judged for three horizons from a brief (`focus.md`): near term (days to this week), short term (to about three months) and long term, each with a one-line reason. `rank` takes the mean of the best horizon and the average.
+- **Match is a step of its own**, on the analyses and in batches of twelve, so a new near term redoes one score for the whole pool in a few sessions.
 - **Companies and people**: authors with the affiliation the page states, the publisher, the companies and people a piece is about, and a mark when a company writes about its own product.
 
 ## Where things stand

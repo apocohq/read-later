@@ -516,7 +516,7 @@ mark.hl.flash{outline:2px solid var(--accent);outline-offset:1px}
         ${(it.keyClaims||[]).length ? `<ul class="claims">${it.keyClaims.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>` : ''}
         <div class="scores">
           ${sc('hardWon','hard-won','hw',(it.hardWon||{}).score,(it.hardWon||{}).reason)}${sc('grounded','grounded','gr',(it.grounded||{}).score,(it.grounded||{}).reason)}
-          ${isRead(it) ? '' : sc('relevance','relevance','rl',it.relevance,`${it.why ? it.why+' ' : ''}${Object.entries(it.horizons||{}).map(([h,m]) => `${{now:'Now',next:'Next',long:'Long term'}[h]} ${m.score}`).join(', ') || 'Not matched to you yet'}. Priority ${it.priority}${(it.notes||[]).length ? ' · '+it.notes.join(', ') : ''}.`)}
+          ${isRead(it) ? '' : sc('relevance','relevance','rl',it.relevance,`${it.why ? it.why+' ' : ''}${Object.entries(it.horizons||{}).map(([h,m]) => `${{now:'Near term',next:'Short term',long:'Long term'}[h]} ${m.score}`).join(', ') || 'Not matched to you yet'}. Priority ${it.priority}${(it.notes||[]).length ? ' · '+it.notes.join(', ') : ''}.`)}
         </div>
         <div class="tags">${[...topicNames(it), ...((it.about||{}).companies||[]), ...((it.about||{}).people||[])].map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>
         <div class="divider">The article</div>

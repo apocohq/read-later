@@ -8,7 +8,7 @@ metadata:
 
 # Read Later · Rank
 
-Turns analyzed items into a short queue. Relevance comes from the three `match` scores that `read-later-analyze` gave (now, next, long term); quality comes from the article's `hardWon` and `grounded` scores. Arithmetic only, so it is cheap to rerun nightly and every placement is explainable.
+Turns analyzed items into a short queue. Relevance comes from the three `match` scores that `read-later-analyze` gave (near, short and long term); quality comes from the article's `hardWon` and `grounded` scores. Arithmetic only, so it is cheap to rerun nightly and every placement is explainable.
 
 ## Available scripts
 

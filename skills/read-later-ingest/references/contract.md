@@ -178,7 +178,7 @@ Written at setup. Either names where the reader's context lives (files or notes 
 
 ## The reader — `focus.md`, `topics.json`
 
-- `focus.md`: what the reader works on, under `## Now`, `## Next` and `## Long term`. Written by the agent (see `read-later-analyze`).
+- `focus.md`: what the reader works on, under `## Near term`, `## Short term` and `## Long term` (stored as `now`, `next`, `long`). Written by the agent (see `read-later-analyze`).
 - `topics.json`: `{"topics": [{"id", "name", "about"?, "learning"?}]}`, the reader's own list, in their order. Seeded from the skill's default; only the reader, or the host agent on their word, changes it. An id that is no longer in the list does not count on an item.
 
 (`topics.md`, the weighted labels from before, is not read any more.)
