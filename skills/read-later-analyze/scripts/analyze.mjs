@@ -306,7 +306,20 @@ function parseResult(text, schema, check = () => []) {
 const HELPER_SETTINGS = ".claude/settings.json";
 const LOCK = "*"; // a denied tool is left out of the model's tool list; this denies all of them
 
-function dam(args, input) {
+// The platform refuses to start a helper while too many agents are awake, and puts idle ones to sleep to make room: wait for it.
+const NO_ROOM = /can't start yet/;
+const ROOM_TRIES = 10, ROOM_WAIT_MS = Number(process.env.READ_LATER_ROOM_WAIT_MS ?? 60_000);
+
+async function dam(args, input) {
+  for (let n = 1; ; n++) {
+    const r = await damOnce(args, input);
+    if (r.code === 0 || !NO_ROOM.test(r.err) || n === ROOM_TRIES) return r;
+    if (n === 1) log("no room to start the helper yet; waiting");
+    await new Promise((go) => setTimeout(go, ROOM_WAIT_MS));
+  }
+}
+
+function damOnce(args, input) {
   return new Promise((done, reject) => {
     const child = spawn("dam", args, { stdio: ["pipe", "pipe", "pipe"] });
     let out = "", err = "";

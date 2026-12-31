@@ -10,6 +10,7 @@ a = sys.argv[1:]; root = Path(os.environ["ROOT"])
 if a[:2] == ["agent", "list"]: print(json.dumps([{"id": "agent-h", "name": "read-later-analyst", "parentId": "agent-me"}]))
 elif a[:2] == ["agent", "get"]: print(json.dumps({"models": {"defaults": {"chat": {"model": "m/x"}}}}))
 elif a[:2] == ["connection", "list"]: print(json.dumps([{"id": "c1", "name": "model", "provider": {"alias": "m"}}]))
+elif a[:2] == ["file", "get"] and os.environ.get("FULL") and not (root / "woke").exists(): (root / "woke").write_text(""); print("error: agent could not start: it can't start yet.", file=sys.stderr); sys.exit(1)
 elif a[:2] == ["file", "get"]: print(json.dumps({"permissions": {"deny": ["*"]}}))
 elif a[0] == "run":
     prompt = sys.stdin.read(); (root / "prompt.txt").write_text(prompt)
@@ -83,6 +84,9 @@ class Scripts(unittest.TestCase):
         doc = self.item(); doc["analysis"]["tldr"] = "\ud83d"; self.put(doc)
         out = subprocess.run([sys.executable, str(SKILLS / "read-later-rank/scripts/rank.py"), "--summary", str(self.root)], capture_output=True, text=True)
         self.assertEqual((json.loads(out.stdout)["unreadable"], json.loads(out.stdout)["topics"], out.stderr), (1, {"evals": 1}, "")); self.assertTrue(json.loads((self.root / "queue.json").read_text())["buckets"])
+
+    def test_waits_for_room(self):
+        out = self.analyze("--summary", FULL="1", READ_LATER_ROOM_WAIT_MS="10"); self.assertEqual(json.loads(out.stdout)["analyzed"], 1); self.assertIn("no room", (self.root / "analyze.log").read_text())
 
     def test_ask(self):
         out = self.analyze("--ask", "-", "--item", "a", stdin="why $(id)?\n")

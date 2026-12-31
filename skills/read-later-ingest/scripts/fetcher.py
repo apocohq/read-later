@@ -19,12 +19,15 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 FILES = ("ingest.py", "fetcher.py", "pdf_to_md.py")
 REMOTE_DIR = "read-later"  # under the helper's home
 MAX_ANSWER = 32_000_000
 PAGE_TIMEOUT = 950  # above ingest.py's PDF_TIMEOUT: the first PDF also installs PyMuPDF
+NO_ROOM = "can't start yet"  # too many agents are awake; the platform puts idle ones to sleep to make room
+ROOM_TRIES, ROOM_WAIT = 10, float(os.environ.get("READ_LATER_ROOM_WAIT_MS", 60_000)) / 1000
 RUN = f"env UV_CACHE_DIR=.cache/read-later-uv uv run --quiet {REMOTE_DIR}/ingest.py"
 
 
@@ -37,10 +40,14 @@ class NoAnswer(HelperDown):
 
 
 def dam(*args: str) -> str:
-    try:
-        run = subprocess.run(["dam", *args], capture_output=True, text=True, timeout=300, check=False, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise HelperDown(f"dam {' '.join(args[:2])}: {e}") from None
+    for left in reversed(range(ROOM_TRIES)):
+        try:
+            run = subprocess.run(["dam", *args], capture_output=True, text=True, timeout=300, check=False, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise HelperDown(f"dam {' '.join(args[:2])}: {e}") from None
+        if run.returncode == 0 or NO_ROOM not in run.stderr or not left:
+            break
+        time.sleep(ROOM_WAIT)
     if run.returncode != 0:
         raise HelperDown(f"dam {' '.join(args[:2])}: {(run.stderr or run.stdout).strip()[-300:]}")
     return run.stdout
@@ -72,6 +79,7 @@ class Helper:
             dam("connection", "revoke", self.id, *(x for c in held for x in ("--connection", c)))
             if json.loads(dam("connection", "list", self.id, "--json")):
                 raise HelperDown("it still holds a connection; no page was sent")
+        dam("file", "list", self.id)  # wakes it, and waits when there is no room; ssh would only fail
 
     def ssh(self, command: str, data: bytes, timeout: int) -> bytes:
         """Runs a command on the helper. Its stderr is dropped: the helper reads pages, so its words must not reach this agent."""
