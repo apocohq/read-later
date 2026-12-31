@@ -56,12 +56,25 @@ def library(root: Path) -> dict:
     """What a library page shows: the queue in rank's order, the finished articles, what needs the reader's attention, and the topics."""
     path = root / "queue.json"
     queue = json.loads(path.read_text()) if path.exists() else {}
+    known = topics(root)
     items = [entry(root, e, b) for b in BUCKETS for e in queue.get("buckets", {}).get(b, []) if live(root, e)]
     items += [entry(root, e, "later") for e in reopened(root, queue)]
     items += [entry(root, e, "read") for e in finished(root)]
+    ids = {t["id"] for t in known}
+    for i in items:
+        i["topics"] = [t for t in i["topics"] if t in ids]  # a topic the reader dropped is no topic
     return {"generatedAt": queue.get("generatedAt"), "items": items,
             "attention": [a for a in queue.get("attention", []) if isinstance(a, dict) and a.get("url")],
-            "topics": [t for t in queue.get("topics", []) if isinstance(t, dict) and t.get("label")]}
+            "topics": [{**t, "count": sum(t["id"] in i["topics"] for i in items if i["bucket"] != "read")} for t in known]}
+
+
+def topics(root: Path) -> list[dict]:
+    """The reader's topics, in their order. The host agent or the reader writes the file; nothing in it comes from a web page."""
+    try:
+        found = json.loads((root / "topics.json").read_text())["topics"]
+        return [{"id": t["id"], "name": t["name"], "learning": t.get("learning") is True} for t in found]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
 
 
 def strip_frontmatter(md: str) -> str:
@@ -86,6 +99,7 @@ def entry(root: Path, e: dict, bucket: str) -> dict:
     folder = root / e["item"]
     item = json.loads((folder / "item.json").read_text()) if (folder / "item.json").exists() else {}
     a = item.get("analysis") or {}
+    match = item.get("match") if isinstance(item.get("match"), dict) else {}
     highlights, highlights_at = [], None
     if (folder / "highlights.json").exists():
         try:
@@ -112,15 +126,18 @@ def entry(root: Path, e: dict, bucket: str) -> dict:
         "image": item.get("image") if item.get("kind") else None,  # cover art, media items only
         "transcript": bool(item.get("transcriptWords")),
         "mustRead": bool(item.get("mustRead")),
-        "category": a.get("category"),
         "contentType": a.get("contentType"),
-        "topics": a.get("topics", []),
-        "topTopic": e.get("topTopic") or (a.get("topics") or [None])[0],
+        "topics": match.get("topics") or [],
+        "by": a.get("by"),
+        "about": a.get("about"),
+        "ownProduct": a.get("ownProduct") is True,
         "tldr": a.get("tldr"),
         "keyClaims": a.get("keyClaims", []),
         "hardWon": a.get("hardWon"),
         "grounded": a.get("grounded"),
         "relevance": e.get("relevance"),
+        "why": e.get("why") or "",
+        "horizons": {h: match[h] for h in ("now", "next", "long") if isinstance(match.get(h), dict)},
         "priority": e.get("priority"),
         "notes": e.get("notes", []),
         "text": (folder / "content.md").exists(),  # the page loads it from the server

@@ -43,7 +43,7 @@ If you are the agent reading this, do these in order and report at the end. Do n
 6. **Dependencies.** From the ingest skill's directory (`~/.claude/skills/read-later-ingest`) run `UV_CACHE_DIR=~/work/.cache/uv uv run scripts/ingest.py ~/work/read-later` once. The inbox is empty, so it only downloads the Python packages (about 30 MB; PyMuPDF for PDFs, another 250 MB, comes with the first PDF) and prints `done: 0 extracted, 0 failed`. If it prints `mise` lines and hangs, stop and tell the owner the two network rules from section 0 are missing.
 7. **Schedules.** Run `dam schedule create "$PLATFORM_AGENT_ID"` twice (flags as in section [B](#b-from-the-cli)) with the exact names, tasks and times from [Schedules](#schedules). Use the owner's timezone if you know it, otherwise `Europe/Prague`. Fresh session each tick. If a schedule with the same name already exists, leave it.
 8. **Start-up hook.** Merge the hook from [Start-up hook](#start-up-hook) into `~/work/.claude/settings.json` (make the file if it is missing; keep any other keys and hooks there). Then start the library page's server once: run the hook's command without the redirect; it prints `"running": true`. The hook is a Claude Code hook, so check `~/.platform/session-defaults.json`: if `chat`, `channel` or `scheduled` names another harness, put the switch command from [Start-up hook](#start-up-hook) in your report, filled in.
-9. **Git.** If `~/work` is a git repository, make sure `.gitignore` covers `read-later/inbox/`, `read-later/items/`, `read-later/done/`, `read-later/archive/` and `read-later/server.log`; keep `topics.md`, `context.md` and `feedback.jsonl` versioned.
+9. **Git.** If `~/work` is a git repository, make sure `.gitignore` covers `read-later/inbox/`, `read-later/items/`, `read-later/done/`, `read-later/archive/` and `read-later/server.log`; keep `topics.json`, `focus.md`, `context.md` and `feedback.jsonl` versioned.
 10. **Report and stop.** Two short lists. First, what you did, in one line each. Second, **what is left for the owner**, as commands they can paste, and nothing else — typically only:
 
    ```sh
@@ -57,7 +57,7 @@ If you are the agent reading this, do these in order and report at the end. Do n
 read-later can live on an agent with mail, chat or code access, but then nothing from the web may reach that agent's own model or shell. Two things change:
 
 - Make the fetch helper and name it: `{"helper": "<agent>-library-fetcher"}` in `~/work/read-later/ingest.json`, and a free name for the analysis helper, `{"helper": "<agent>-library-analyst", "connection": "<name>"}`, in `analyze.json`. The first ingest, also with an empty inbox, makes the fetch helper and stops with the owner's one command (`dam network apply-preset <helper id> --preset all --yes`); run it, then ingest again.
-- In the schedule tasks, run ingest with `--helper <agent>-library-fetcher --summary` (the flag, so that a lost `ingest.json` can never mean "parse here"), and analyze, rank and prune with `--summary`, so the agent sees counts and short topic labels only.
+- In the schedule tasks, run ingest with `--helper <agent>-library-fetcher --summary` (the flag, so that a lost `ingest.json` can never mean "parse here"), and analyze, rank and prune with `--summary`, so the agent sees counts only.
 
 If that agent has an interactive artifact of its own, serve the library from it (`read-later-deliver`, Server) instead of running `server.py`: DAM relays only one port.
 
@@ -135,7 +135,7 @@ What the agent never does: post, react, draft or schedule anything in Slack as p
 
 ## E. Context from another agent
 
-Use this when read-later runs on its own agent but the files about the reader live on another one (below: `guido`). The read-later agent gets the DAM CLI and an API key that can only read `guido`; the nightly reweigh fetches the files with it. Nothing on `guido` changes.
+Use this when read-later runs on its own agent but the files about the reader live on another one (below: `guido`). The read-later agent gets the DAM CLI and an API key that can only read `guido`; the nightly refresh fetches the files with it. Nothing on `guido` changes.
 
 The work splits in two, and the agent does its half without being asked when it knows the other agent's name (section A, step 5).
 
@@ -192,13 +192,13 @@ Moving an existing library to the new agent: `ssh dam-guido 'tar czf - -C ~/work
 
 ## Reader context
 
-`~/work/read-later/context.md` tells the nightly reweigh where the reader's interests live. Three shapes.
+`~/work/read-later/context.md` tells the nightly refresh where the reader's interests live. Three shapes.
 
 An agent that knows the reader (a personal assistant with memory files):
 
 ```markdown
 # Reader context
-Read these before reweighing topics:
+Read these before writing focus.md:
 - ~/work/USER.md (role, focus, preferences)
 - ~/work/projects/README.md (what is live now)
 ```
@@ -213,7 +213,7 @@ An agent that reads the context from **another agent** (a dedicated read-later a
 
 ```markdown
 # Reader context
-Read these before reweighing topics. They live on the agent `guido`, not here.
+Read these before writing focus.md. They live on the agent `guido`, not here.
 Fetch each one with the DAM CLI (read-only; the key comes from `DAM_TOKEN` in the environment):
 
     ~/.local/bin/dam file get guido <path> --stdout
@@ -222,12 +222,12 @@ Fetch each one with the DAM CLI (read-only; the key comes from `DAM_TOKEN` in th
 - work/MEMORY.md (durable facts, open threads)
 - work/projects/README.md (what is live now)
 
-If the CLI fails (no token, no network), say so in one line and rank with the weights as they are.
+If the CLI fails (no token, no network), say so in one line and keep focus.md as it is.
 ```
 
 List files, not folders: `dam file get` fetches one file per call.
 
-With the marker, ranking still works; it just uses the weights as they are, and the reader edits `~/work/read-later/topics.md` by hand or tells the agent "I care about X now".
+With the marker, the agent leaves `~/work/read-later/focus.md` alone: the reader writes it by hand or tells the agent "I work on X now". Without that file articles get topics but no relevance, and quality alone orders the queue.
 
 ## Schedules
 
@@ -235,8 +235,8 @@ Two schedules, fresh session each tick. The refresh at 18:00 means everything sa
 
 | name | when | task |
 |---|---|---|
-| `read-later-refresh` | daily 18:00 | `Read-later refresh. State dir ~/work/read-later. Use the installed skills in this order, and only these: read-later-slack (run its script; skip the skill if it reports no Slack connection), read-later-ingest (with UV_CACHE_DIR=~/work/.cache/uv), read-later-analyze, read-later-rank (reweigh from context.md first), read-later-deliver. Report each script output briefly and the artifact link. Do not open articles.` |
-| `read-later-prune` | Sundays 09:00 | `Read-later weekly prune. State dir ~/work/read-later. Use skill read-later-prune: run its script, then tidy topics.md as the skill describes. Report what moved and what changed in the vocabulary.` |
+| `read-later-refresh` | daily 18:00 | `Read-later refresh. State dir ~/work/read-later. Use the installed skills in this order, and only these: read-later-slack (run its script; skip the skill if it reports no Slack connection), read-later-ingest (with UV_CACHE_DIR=~/work/.cache/uv), read-later-analyze (update focus.md from context.md first), read-later-rank, read-later-deliver. Report each script output briefly and the artifact link. Do not open articles.` |
+| `read-later-prune` | Sundays 09:00 | `Read-later weekly prune. State dir ~/work/read-later. Use skill read-later-prune: run its script, then check the topics as the skill describes. Report what moved and what you suggest.` |
 
 ## Start-up hook
 
@@ -281,9 +281,9 @@ Once a few pages are saved, in the agent's chat:
 
 > pull saved slack messages, ingest, analyze, rank and deliver read later
 
-Expected: the Slack step reports how many saved links it captured; ingest reports what it extracted; analyze makes its helper on the first run, opens one session on it per item and prints category and scores; rank reweighs (or says no context) and prints the queue; deliver publishes the `Read later` artifact and replies with its link. Each analysis takes about ten seconds to a minute, three at a time.
+Expected: the Slack step reports how many saved links it captured; ingest reports what it extracted; analyze makes its helper on the first run, writes the brief (or says no context), opens one session per item, matches the items to you and prints the scores; rank prints the queue; deliver publishes the `Read later` artifact and replies with its link. Each analysis takes about ten seconds to a minute, three at a time.
 
-Then open `~/work/read-later/topics.md`, set a first pass of weights (0-10) for the topics you care about, and ask the agent to rank and deliver again.
+Then put your own ten to fifteen topics into `~/work/read-later/topics.json` (or tell the agent), and ask it to analyze, rank and deliver again. Only the topics are judged again.
 
 ## What a good state looks like
 
@@ -293,7 +293,8 @@ Then open `~/work/read-later/topics.md`, set a first pass of weights (0-10) for 
   slack/            state.json (last run, URLs seen), skipped.json (links behind logins, listed on the page)
   items/            one folder per live article: item.json (with analysis), content.md, highlights.json when you highlighted
   done/  archive/   moved there by prune
-  topics.md         categories + weighted topics
+  topics.json       your topics
+  focus.md          what matters to you now, next and in the long term
   context.md        pointer to the reader's context, or NO CONTEXT AVAILABLE
   queue.json        the current order and buckets (from rank)
   queue.html        the library page deliver publishes

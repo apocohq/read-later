@@ -175,18 +175,26 @@ The reader wants one agent, not two. Guido holds mail, Slack and GitHub, so the 
 
 Decisions: a page in Guido's own artifact, not a DAM App (an App runs on its own machine, cannot reach the agent's files, and is experimental) and not a second artifact. The helper never falls back to parsing on the parent. The fetch helper is not remade for each run, because only the owner can give a new one network access: a page that took it over could see later pages, but it holds no key and cannot reach the parent.
 
+## Step 13 · The reader's topics and three horizons (2026-12-31)  🚧 built
+
+The topic list had grown to 66 coined labels in 9 categories. About half had weight 10, so relevance separated nothing, and one category held 41 of 73 articles. Now:
+
+- **Topics** are the reader's own short list (`topics.json`). The analyzer picks at most two and cannot coin any. Categories are gone.
+- **Relevance** is judged for three horizons from a brief (`focus.md`): now, next, long term, each with a one-line reason. `rank` takes the mean of the best horizon and the average.
+- **Match is a step of its own**, on the analyses and in batches of twelve, so a new "Now" redoes one score for the whole pool in a few sessions.
+- **Companies and people**: authors with the affiliation the page states, the publisher, the companies and people a piece is about, and a mark when a company writes about its own product.
+
 ## Where things stand
 
 - Steps 1-10 work end to end. The live host is now `read-later`, with the two schedules at 18:00 Prague and Sundays 09:00; guido keeps the skills but both of its read-later schedules are disabled.
 - Marking as read: *Done reading* in the library page, *Mark as read* in the extension, or tell the agent in chat.
 - Highlights: the reader pane has a highlighter (toggle, select text, click a mark for a note or to remove it). In the preview beside the agent's chat they save to `highlights.json` as you make them (step 11). Elsewhere, *Copy for chat* or *Done reading* puts the file on the clipboard and you paste it to the agent.
-- Open polish, all small: the analyzer files engineering-flavoured agent pieces under `ai-and-agents`; every topic weight is still 5 until you or the host agent sets them; `first-reader` has a stray `context.md` and `index.json` from earlier versions, harmless.
+- Open polish, all small: `first-reader` has a stray `context.md` and `index.json` from earlier versions, harmless.
 
 ## Next
 
 1. Point the extension at `read-later` (new key bound to it) and use *Mark as read* for a week; check that `done/` fills and Tonight changes.
-2. Watch the first refresh on the new agent: the reweigh should report which weights it changed from guido's files, not "no context".
-3. Feed what you finish reading back into the weights (topics of `done/` items drift up).
-4. Finish step 11 on `read-later`: publish the interactive page, delete the old artifact, use it for a week.
-5. Use Save for later in Slack for a week; tune the drop and skip lists in `slack.py` if noise gets through. Then the multi-user template; a name.
+2. Compare what the reader finishes with the relevance it had, and tune `prompts/match.md`.
+3. Finish step 11 on `read-later`: publish the interactive page, delete the old artifact, use it for a week.
+4. Use Save for later in Slack for a week; tune the drop and skip lists in `slack.py` if noise gets through. Then the multi-user template; a name.
 

@@ -81,16 +81,30 @@ The folder is `<first capture time>-<title slug>`, e.g. `2026-09-07T13-00-00Z-ru
 
 ```json
 "analysis": {
-  "version": "6", "at": "…", "model": "ibm/aws/claude-opus-5-5", "connection": "ibm-litellm",   // before version 6: "template" in place of "model"
+  "version": "8", "at": "…", "model": "ibm/aws/claude-opus-5-5", "connection": "ibm-litellm",   // before version 6: "template" in place of "model"
   "tldr": "2-4 sentences stating the claim",
   "keyClaims": ["…", "…"],
   "contentType": "article",   // or paper, news, …, video, podcast, not-an-article
-  "category": "ai-and-agents",
-  "topics": ["agent-cost", "mcp", "subagents"],
+  "by": { "people": [{ "name": "…", "affiliation": "" }], "publisher": "…" },   // affiliation only when the page states it
+  "about": { "companies": ["…"], "people": [] },
+  "ownProduct": false,   // the author's company or the publisher sells what this is about
   "hardWon":  { "score": 9, "reason": "one sentence" },
   "grounded": { "score": 8, "reason": "one sentence" }
 }
 ```
+
+The same script then adds `match`, what the article is to this reader. `for` and `topicsFor` say for which brief and topic list it was judged; when those change, that part is judged again:
+
+```json
+"match": {
+  "at": "…", "topics": ["agent-evals"], "topicsFor": "3f0c…",
+  "now":  { "score": 8, "why": "one sentence to the reader", "for": "a91b…" },
+  "next": { "score": 3, "why": "", "for": "…" },
+  "long": { "score": 5, "why": "…", "for": "…" }
+}
+```
+
+Before version 8 the analysis had `category` and `topics` of its own; nothing reads them now.
 
 A failed analysis leaves `status` unchanged and adds `analysisError: {at, message}`; the next run retries it.
 
@@ -158,15 +172,18 @@ Written only by `read-later-slack/scripts/slack.py`.
 
 ## Reader context — `context.md`
 
-Written at setup. Either names where the reader's context lives (files or notes the agent should read before reweighing topics), or contains the line `NO CONTEXT AVAILABLE`. When missing or marked, `rank` skips reweighing and `prune` leaves new labels unweighted.
+Written at setup. Either names where the reader's context lives (files or notes the agent should read before it writes `focus.md`), or contains the line `NO CONTEXT AVAILABLE`. When missing or marked, the agent leaves `focus.md` alone.
 
-## Vocabulary — `topics.md`
+## The reader — `focus.md`, `topics.json`
 
-Two flat lists, seeded by `read-later-analyze` from its `references/topics.md`. `# Categories`: the shelves, one per item, hand-edited; also the analyzer's allowed values. `# Topics`: labels, `- label` or `- label: N` where N (0-10) is how much the reader cares now; unweighted counts as 5. The analyzer appends coined labels; `read-later-rank` reads the weights.
+- `focus.md`: what the reader works on, under `## Now`, `## Next` and `## Long term`. Written by the agent (see `read-later-analyze`).
+- `topics.json`: `{"topics": [{"id", "name", "about"?, "learning"?}]}`, the reader's own list, in their order. Seeded from the skill's default; only the reader, or the host agent on their word, changes it. An id that is no longer in the list does not count on an item.
+
+(`topics.md`, the weighted labels from before, is not read any more.)
 
 ## Queue — `queue.json`
 
-Written by `read-later-rank`; the only input `read-later-deliver` needs besides the items. Buckets `read_today`, `read_next`, `later`; each entry carries `item`, `title`, `url`, `priority`, `relevance`, `quality`, `minutes`, `tldr`, `category`, `topics`, `topTopic` (the heaviest-weighted topic, shown on the cover), `notes`. `attention` lists what the reader must look at: items whose fetch or analysis failed (`kind` `fetch` or `analysis`) and Slack links the sweep could not hand to ingest (`kind` `slack`, with `by`, `reason`, `sourceRef`). Generated files: change the weights or the script, not these. `attention` lists items the reader has to look at themselves, shown at the top of the library page: `{item, title, url, kind: "fetch" | "analysis", reason, attempts?, at}` for `failed` items and for items whose analysis keeps failing. `topics` lists the topics present in the queue as `{label, weight, count}`, ordered by the reader's weight (the page's filter chips).
+Written by `read-later-rank`; the only input `read-later-deliver` needs besides the items. Buckets `read_today`, `read_next`, `later`; each entry carries `item`, `title`, `url`, `priority`, `relevance`, `quality`, `minutes`, `tldr`, `topics`, `horizon` and `why` (the horizon that made most of the relevance, and its reason), `notes`. `attention` lists what the reader must look at: items whose fetch or analysis failed (`kind` `fetch` or `analysis`) and Slack links the sweep could not hand to ingest (`kind` `slack`, with `by`, `reason`, `sourceRef`). Generated files: change the brief, the topics or the script, not these. `attention` lists items the reader has to look at themselves, shown at the top of the library page: `{item, title, url, kind: "fetch" | "analysis", reason, attempts?, at}` for `failed` items and for items whose analysis keeps failing.
 
 ## Delivery — `queue.html`, `library.json`, `deliver.json`
 
@@ -174,4 +191,4 @@ Written by `read-later-rank`; the only input `read-later-deliver` needs besides 
 
 ## Log — `feedback.jsonl`
 
-Append-only, one JSON object per line, e.g. `{"item": "<folder>", "action": "archive", "reason": "removed via browser", "at": "…"}`. Actions: `done`, `archive`, `reopen`, `delete` (ingest), `move:<folder>` (prune), `highlight` (the reader's paste). Nothing reads it yet; it is the audit trail and a future signal for the reweigh.
+Append-only, one JSON object per line, e.g. `{"item": "<folder>", "action": "archive", "reason": "removed via browser", "at": "…"}`. Actions: `done`, `archive`, `reopen`, `delete` (ingest), `move:<folder>` (prune), `highlight` (the reader's paste). Nothing reads it yet; it is the audit trail and a future signal for the relevance.

@@ -17,7 +17,17 @@ elif a[0] == "run":
     p = root / "items/a/item.json"
     if os.environ.get("MEANWHILE"): p.write_text(json.dumps({**json.loads(p.read_text()), **json.loads(os.environ["MEANWHILE"])}))
     s = {"score": 5, "reason": "r"}
-    print(json.dumps({"status": "done", "sessionId": "s", "text": "PAGE ANSWER" if "# QUESTION" in prompt else json.dumps({"tldr": "t \\ud83d", "keyClaims": ["k"], "contentType": "article", "category": "news", "topics": ["llm", "a-very-long-label-he-made", "brand-new"], "hardWon": s, "grounded": s})}))
+    if "# QUESTION" in prompt: text = "PAGE ANSWER"
+    elif "You match saved" in prompt:
+        with (root / "match.txt").open("a") as f: f.write(prompt + "\\n=====\\n")
+        rows = [json.loads(l) for l in prompt.splitlines() if l.startswith('{"n":')]
+        parts = [p for p in ("topics", "now", "next", "long") if f'"{p}":' in prompt.split("# RESULT")[1]]
+        text = json.dumps({"items": [{"n": r["n"], **{p: ["evals"] if p == "topics" else {"score": {"now": 8, "next": 2, "long": 2}[p], "why": "for you"} for p in parts}} for r in rows]})
+        if any(r["title"] == "POISON" for r in rows): text = "I cannot"
+    else:
+        (root / "article.txt").write_text(prompt)
+        text = json.dumps({"tldr": "t \\ud83d", "keyClaims": ["k"], "contentType": "article", "by": {"people": [{"name": "Ann", "affiliation": ""}], "publisher": "Acme"}, "about": {"companies": ["Acme"], "people": []}, "ownProduct": True, "hardWon": s, "grounded": s})
+    print(json.dumps({"status": "done", "sessionId": "s", "text": text}))
 '''
 
 
@@ -28,9 +38,15 @@ class Scripts(unittest.TestCase):
         for n in ("a", "bad"): (self.root / "items" / n).mkdir(parents=True); (self.root / "items" / n / "content.md").write_text("body text")
         (self.root / "items/bad/item.json").write_text("")
         self.put({"url": "https://e.com", "title": "PAGE TITLE", "status": "extracted", "extractedAt": "1"})
-        (self.root / "topics.md").write_text("# Categories\n\n- news\n- llm\n\n# Topics\n\n- llm: 9\n- ai: 3\n- foo\n- a-very-long-label-he-made\n")
+        self.topics([{"id": "evals", "name": "Agent evals", "about": "how to measure"}, {"id": "cost", "name": "Cost"}])
 
     def tearDown(self): self.tmp.cleanup()
+    def topics(self, found): (self.root / "topics.json").write_text(json.dumps({"topics": found}))
+    def focus(self, **parts): (self.root / "focus.md").write_text("# Focus\n\n" + "\n\n".join(f"## {h}\n\n{t}" for h, t in ((k.replace("_", " "), v) for k, v in parts.items())) + "\n")
+    def matches(self): return [m for m in (self.root / "match.txt").read_text().split("\n=====\n") if m] if (self.root / "match.txt").exists() else []
+    def analyzed(self, name, **more):
+        (self.root / name).mkdir(parents=True, exist_ok=True); (self.root / name / "content.md").write_text("x")
+        (self.root / name / "item.json").write_text(json.dumps({"url": f"https://e.com/{name}", "title": name, "status": "analyzed", "analysis": {"version": "8", "at": "1", "tldr": "TLDR", "hardWon": {"score": 5}, "grounded": {"score": 5}}, **more}))
     def put(self, item): (self.root / "items/a/item.json").write_text(json.dumps(item))
     def item(self): return json.loads((self.root / "items/a/item.json").read_text())
 
@@ -43,15 +59,15 @@ class Scripts(unittest.TestCase):
 
     def test_analyze(self):
         out = self.analyze("--summary")
-        self.assertEqual((json.loads(out.stdout), out.stderr), ({"analyzed": 1, "failed": 0, "left": 0, "newTopics": 1}, ""))
-        self.assertEqual((self.item()["status"], self.item()["analysis"]["category"]), ("analyzed", "news"))
-        prompt = (self.root / "prompt.txt").read_text(); mark = next(l for l in prompt.split("\n") if len(l) == 16 and all(c in "0123456789abcdef" for c in l))
+        self.assertEqual((json.loads(out.stdout), out.stderr), ({"analyzed": 1, "failed": 0, "left": 0, "matched": 1, "matchFailed": 0}, ""))
+        self.assertEqual((self.item()["status"], self.item()["analysis"]["by"]["publisher"]), ("analyzed", "Acme"))
+        prompt = (self.root / "article.txt").read_text(); mark = next(l for l in prompt.split("\n") if len(l) == 16 and all(c in "0123456789abcdef" for c in l))
         self.assertEqual(prompt.count("\n" + mark + "\n"), 2)
         inside = prompt.split("\n" + mark + "\n")[1]; self.assertIn("PAGE TITLE", inside); self.assertIn("body text", inside)
 
     def test_a_click_during_the_session_stays(self):
         self.analyze(MEANWHILE='{"status": "done", "doneAt": "now"}')
-        self.assertEqual((self.item()["status"], self.item()["doneAt"], self.item()["analysis"]["category"]), ("done", "now", "news"))
+        self.assertEqual((self.item()["status"], self.item()["doneAt"], self.item()["analysis"]["by"]["publisher"]), ("done", "now", "Acme"))
         self.put({"url": "https://e.com", "status": "extracted", "extractedAt": "1"})
         self.analyze(MEANWHILE='{"extractedAt": "2"}')
         self.assertNotIn("analysis", self.item())  # the text changed: this analysis is of the old one
@@ -65,7 +81,7 @@ class Scripts(unittest.TestCase):
         self.analyze(); self.assertEqual(self.item()["analysis"]["tldr"], "t \ufffd")
         doc = self.item(); doc["analysis"]["tldr"] = "\ud83d"; self.put(doc)
         out = subprocess.run([sys.executable, str(SKILLS / "read-later-rank/scripts/rank.py"), "--summary", str(self.root)], capture_output=True, text=True)
-        self.assertEqual((json.loads(out.stdout)["unreadable"], json.loads(out.stdout)["topics"], out.stderr), (1, ["llm", "brand-new"], "")); self.assertTrue(json.loads((self.root / "queue.json").read_text())["buckets"])
+        self.assertEqual((json.loads(out.stdout)["unreadable"], json.loads(out.stdout)["topics"], out.stderr), (1, {"evals": 1}, "")); self.assertTrue(json.loads((self.root / "queue.json").read_text())["buckets"])
 
     def test_ask(self):
         out = self.analyze("--ask", "-", "--item", "a", stdin="why $(id)?\n")
@@ -74,14 +90,52 @@ class Scripts(unittest.TestCase):
         out = self.analyze("--ask", "why", "--item", "a", BROKEN="1"); self.assertEqual((out.returncode, out.stdout), (1, "")); self.assertNotIn("PAGE", out.stderr)
         self.assertEqual(self.analyze("--ask", "why", "--item", "../a").returncode, 2)
 
-    def test_prune_labels(self):
-        self.put({"status": "analyzed", "analysis": {"topics": ["ai", "llm", "foo"]}})
-        before = (self.root / "topics.md").read_text()
-        self.assertEqual(json.loads(self.prune("--summary", "--dry-run", "--merge", "ai=llm").stdout)["relabeled"], 1); self.assertEqual((self.root / "topics.md").read_text(), before)
-        self.assertEqual(json.loads(self.prune("--summary", "--merge", "ai=llm", "--drop", "foo").stdout), {"done": 0, "archive": 0, "remaining": 2, "relabeled": 1, "dryRun": False})
-        self.assertEqual(self.item()["analysis"]["topics"], ["llm"])
-        self.assertEqual((self.root / "topics.md").read_text(), "# Categories\n\n- news\n- llm\n\n# Topics\n\n- llm: 9\n- a-very-long-label-he-made\n")
-        for bad in (["--merge", "llm"], ["--merge", "llm=nope"], ["--merge", "llm=llm"], ["--drop", "news"]): self.assertEqual(self.prune(*bad).returncode, 2)
+    def test_match_judges_only_what_changed(self):
+        self.focus(Now="ship the pilot", Next="pick a platform", Long_term="lead the field")
+        self.analyze()
+        m = self.item()["match"]
+        self.assertEqual((m["topics"], m["now"]["score"], m["next"]["why"], m["long"]["score"]), (["evals"], 8, "for you", 2))
+        self.assertEqual(len(self.matches()), 1); self.analyze(); self.assertEqual(len(self.matches()), 1)  # nothing changed: nothing asked
+        first = self.matches()[0]; mark = next(l for l in first.split("\n") if len(l) == 16 and all(c in "0123456789abcdef" for c in l))
+        before, inside = first.split("\n" + mark + "\n")[:2]
+        self.assertIn("ship the pilot", before); self.assertIn("evals: Agent evals. how to measure", before); self.assertIn("PAGE TITLE", inside); self.assertNotIn("PAGE TITLE", before)
+        self.focus(Now="something else", Next="pick a platform", Long_term="lead the field"); self.analyze()
+        last = self.matches()[-1]; self.assertEqual(len(self.matches()), 2); self.assertIn("something else", last); self.assertNotIn("pick a platform", last); self.assertNotIn("# TOPICS", last)
+        self.topics([{"id": "evals", "name": "Agent evals", "learning": True}]); self.analyze()
+        last = self.matches()[-1]; self.assertIn("Learning now: Agent evals.", last); self.assertIn("# TOPICS", last); self.assertNotIn("pick a platform", last)
+
+    def test_match_batches_and_a_page_that_blocks_its_batch(self):
+        (self.root / "items/a/item.json").unlink()
+        for i in range(14): self.analyzed(f"items/n{i:02}")
+        self.analyzed("items/n03", title="POISON"); self.analyzed("done/d", status="done"); self.analyzed("items/gone", status="archived")
+        self.focus(Now="x")
+        out = json.loads(self.analyze("--summary").stdout)
+        self.assertEqual((out["analyzed"], out["matched"], out["matchFailed"]), (0, 14, 1))
+        got = lambda n: json.loads((self.root / n / "item.json").read_text()).get("match") or {}
+        self.assertEqual([got("done/d").get("topics"), "now" in got("done/d"), got("items/gone"), got("items/n03")], [["evals"], False, {}, {}])
+        self.assertTrue(all("now" in got(f"items/n{i:02}") for i in range(14) if i != 3))
+
+    def test_reader_files(self):
+        (self.root / "topics.json").unlink(); self.analyze(); self.assertTrue(json.loads((self.root / "topics.json").read_text())["topics"])
+        self.assertNotIn("now", self.item().get("match", {}))  # no focus.md: topics only
+        for bad in ("nope", {"topics": [{"id": "A B", "name": "x"}]}, {"topics": [{"id": "a", "name": "x"}] * 2}):
+            (self.root / "topics.json").write_text(json.dumps(bad)); self.assertEqual(self.analyze().returncode, 3)
+        self.topics([]); self.focus(Now="x"); self.assertEqual(self.analyze().returncode, 0)
+
+    def test_rank_uses_the_best_horizon_and_the_mean(self):
+        self.analyzed("items/long", match={"now": {"score": 0, "why": ""}, "next": {"score": 0, "why": ""}, "long": {"score": 9, "why": "big"}, "topics": ["evals", "dropped"]})
+        self.analyzed("items/flat", match={"now": {"score": 4, "why": ""}, "next": {"score": 4, "why": ""}, "long": {"score": 4, "why": ""}})
+        self.analyzed("items/new")
+        out = subprocess.run([sys.executable, str(SKILLS / "read-later-rank/scripts/rank.py"), "--summary", str(self.root)], capture_output=True, text=True)
+        self.assertEqual({k: json.loads(out.stdout)[k] for k in ("topics", "noTopic", "notMatched")}, {"topics": {"evals": 1}, "noTopic": 2, "notMatched": 1})
+        rows = {e["item"][6:]: e for b in json.loads((self.root / "queue.json").read_text())["buckets"].values() for e in b}
+        self.assertEqual([(rows[n]["relevance"], rows[n]["horizon"], rows[n]["why"]) for n in ("long", "flat", "new")], [(6.0, "long", "big"), (4.0, "now", ""), (5, None, "")])
+        self.assertEqual(rows["long"]["topics"], ["evals"])
+
+    def test_prune(self):
+        self.analyzed("items/d", status="done")
+        self.assertEqual(json.loads(self.prune("--summary", "--dry-run").stdout)["done"], 1); self.assertTrue((self.root / "items/d").exists())
+        self.assertEqual(json.loads(self.prune("--summary").stdout), {"done": 1, "archive": 0, "remaining": 2, "dryRun": False}); self.assertTrue((self.root / "done/d").exists())
 
 
 if __name__ == "__main__":
